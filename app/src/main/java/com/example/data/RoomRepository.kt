@@ -210,6 +210,8 @@ class RoomRepository(
                     )
                 }
 
+                val existingParticipant = tx.get(participantRef)
+
                 val updatedMembers = if (alreadyMember) members else (members + uid)
                 val roomUpdate = mutableMapOf<String, Any>(
                     "memberHeartbeats.$uid" to FieldValue.serverTimestamp(),
@@ -221,7 +223,6 @@ class RoomRepository(
                 }
                 tx.update(roomRef, roomUpdate)
 
-                val existingParticipant = tx.get(participantRef)
                 if (existingParticipant.exists()) {
                     val partUpdate = buildMap<String, Any> {
                         put("displayName", nickname)
