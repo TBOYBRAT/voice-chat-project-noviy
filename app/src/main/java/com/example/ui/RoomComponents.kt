@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.CallEnd
+import androidx.compose.material.icons.rounded.HeadsetMic
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.PeerDiagnostics
 import com.example.data.RoomParticipant
+import com.example.rtc.AudioRouteKind
 import com.example.ui.components.ParticipantAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.AmberWarn
@@ -196,7 +199,7 @@ fun ParticipantCard(
 fun CallControlDock(
     myMuted: Boolean,
     micGranted: Boolean,
-    speakerphoneOn: Boolean,
+    audioRoute: AudioRouteKind,
     isLeaving: Boolean,
     onToggleMute: () -> Unit,
     onToggleSpeakerphone: () -> Unit,
@@ -246,29 +249,58 @@ fun CallControlDock(
                 )
             }
 
+            val (routeIcon, routeLabel, routeContainer, routeTint) = when (audioRoute) {
+                AudioRouteKind.BLUETOOTH -> Quadruple(
+                    Icons.Rounded.BluetoothAudio,
+                    stringResource(R.string.room_audio_bluetooth),
+                    MintContainer,
+                    MintLive,
+                )
+                AudioRouteKind.WIRED,
+                AudioRouteKind.USB -> Quadruple(
+                    Icons.Rounded.HeadsetMic,
+                    stringResource(R.string.room_audio_headset),
+                    MintContainer,
+                    MintLive,
+                )
+                AudioRouteKind.SPEAKER -> Quadruple(
+                    Icons.Rounded.VolumeUp,
+                    stringResource(R.string.room_speaker),
+                    VioletContainer,
+                    VioletSoft,
+                )
+                AudioRouteKind.EARPIECE -> Quadruple(
+                    Icons.Rounded.Hearing,
+                    stringResource(R.string.room_earpiece),
+                    CardInset,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 FilledIconButton(
                     onClick = onToggleSpeakerphone,
                     enabled = !isLeaving,
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (speakerphoneOn) VioletContainer else CardInset,
-                        contentColor = if (speakerphoneOn) VioletSoft else MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = routeContainer,
+                        contentColor = routeTint,
                     ),
                     modifier = Modifier
                         .size(52.dp)
                         .testTag("speaker_toggle_button"),
                 ) {
                     Icon(
-                        imageVector = if (speakerphoneOn) Icons.Rounded.VolumeUp else Icons.Rounded.Hearing,
+                        imageVector = routeIcon,
                         contentDescription = stringResource(R.string.cd_speaker_toggle),
                     )
                 }
                 Text(
-                    text = if (speakerphoneOn) stringResource(R.string.room_speaker)
-                    else stringResource(R.string.room_earpiece),
+                    text = routeLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -324,3 +356,10 @@ fun CallControlDock(
         }
     }
 }
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)

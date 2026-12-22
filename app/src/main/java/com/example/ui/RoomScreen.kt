@@ -5,8 +5,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -100,6 +103,46 @@ fun RoomScreen(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.onMicPermissionResult(granted)
+    }
+
+    val callPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            results[Manifest.permission.BLUETOOTH_CONNECT] == true
+        ) {
+            viewModel.onBluetoothPermissionResult()
+        }
+    }
+
+    LaunchedEffect(uiState.roomCode) {
+        val needed = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+        }
+        if (needed.isNotEmpty()) {
+            callPermissionsLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(uiState.shouldExitRoom) {
+        if (uiState.shouldExitRoom) {
+            onLeaveCompleted()
+        }
     }
 
     LaunchedEffect(uiState.diagnostics) {
@@ -438,7 +481,7 @@ fun RoomScreen(
             CallControlDock(
                 myMuted = uiState.myMuted,
                 micGranted = uiState.micPermissionGranted,
-                speakerphoneOn = uiState.speakerphoneOn,
+                audioRoute = uiState.audioRoute,
                 isLeaving = uiState.isLeaving,
                 onToggleMute = viewModel::toggleMute,
                 onToggleSpeakerphone = viewModel::toggleSpeakerphone,

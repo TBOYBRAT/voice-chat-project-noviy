@@ -104,6 +104,12 @@ class WebRtcVoiceEngine(
         audioRoute.setSpeakerphone(enabled)
     }
 
+    fun toggleAudioRoute(): Boolean = audioRoute.toggleRoute()
+
+    fun onBluetoothPermissionUpdated() {
+        audioRoute.onBluetoothPermissionUpdated()
+    }
+
     /**
      * Local-only per-participant playback volume (0f..1f).
      * Adjusting one peer's track never affects any other participant.

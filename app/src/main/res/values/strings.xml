@@ -119,4 +119,28 @@
     <string name="diag_peer_details_format">Соединение: %1$s · Сигналинг: %2$s · Звук: %3$s</string>
     <string name="diag_audio_yes">да</string>
     <string name="diag_audio_no">нет</string>
+
+    <!-- Ongoing call notification & audio routes -->
+    <string name="call_channel_name">Активный голосовой звонок</string>
+    <string name="call_channel_description">Показывает статус активной комнаты и удерживает связь в фоне</string>
+    <string name="call_notification_title">Комната %1$s</string>
+    <string name="call_notification_mic_on">%1$s · Микрофон вкл.</string>
+    <string name="call_notification_mic_off">%1$s · Микрофон выкл.</string>
+    <string name="call_notification_action_mute">Выкл. микр.</string>
+    <string name="call_notification_action_unmute">Вкл. микр.</string>
+    <string name="call_notification_action_hangup">Выйти</string>
+    <string name="room_audio_bluetooth">Bluetooth</string>
+    <string name="room_audio_headset">Гарнитура</string>
+    <string name="audio_device_speaker">Динамик телефона</string>
+    <string name="audio_device_earpiece">Разговорный динамик</string>
+    <string name="audio_device_bluetooth">Bluetooth-гарнитура</string>
+    <string name="audio_device_bluetooth_named">Bluetooth: %1$s</string>
+    <string name="audio_device_wired">Проводная гарнитура</string>
+    <string name="audio_device_usb">USB-гарнитура</string>
+    <string name="audio_device_auto">Автовыбор системы</string>
+    <string name="audio_device_idle">Режим ожидания</string>
+    <string name="audio_mode_communication">Голосовая связь</string>
+    <string name="audio_mode_call">Телефонный звонок</string>
+    <string name="audio_mode_ringtone">Рингтон</string>
+    <string name="audio_mode_normal">Обычный режим</string>
 </resources>

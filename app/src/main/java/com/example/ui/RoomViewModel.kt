@@ -11,6 +11,10 @@ import com.example.data.RoomMessage
 import com.example.data.RoomParticipant
 import com.example.data.RoomRepository
 import com.example.data.VoiceRoom
+import com.example.rtc.AudioRouteKind
+import com.example.rtc.CallServiceCommand
+import com.example.rtc.CallSessionBridge
+import com.example.rtc.VoiceCallService
 import com.example.rtc.WebRtcVoiceEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -34,10 +38,14 @@ data class RoomUiState(
     val speakingUids: Set<String> = emptySet(),
     val myMuted: Boolean = false,
     val speakerphoneOn: Boolean = true,
+    val audioRoute: AudioRouteKind = AudioRouteKind.SPEAKER,
+    val audioDeviceLabel: String = "",
+    val hasExternalHeadset: Boolean = false,
     val micPermissionGranted: Boolean = false,
     val chatInput: String = "",
     val isSendingMessage: Boolean = false,
     val isLeaving: Boolean = false,
+    val shouldExitRoom: Boolean = false,
     val roomClosedReason: String? = null,
     val signalingStatus: String = "connecting",
     val errorMessage: String? = null,
@@ -53,6 +61,8 @@ class RoomViewModel(
     initialMicGranted: Boolean,
 ) : ViewModel() {
 
+    private val context = appContext.applicationContext
+
     private val _uiState = MutableStateFlow(
         RoomUiState(
             roomCode = roomCode,
@@ -67,7 +77,7 @@ class RoomViewModel(
     private var cleanedUp = false
 
     private val voiceEngine = WebRtcVoiceEngine(
-        context = appContext,
+        context = context,
         myUid = currentUserId,
         onSendSignal = { toUid, kind, sdp, candidate, sdpMid, sdpMLineIndex ->
             viewModelScope.launch {
@@ -99,6 +109,7 @@ class RoomViewModel(
                 micGranted = initialMicGranted,
                 speakerphoneOn = speaker,
             )
+            updateCallNotification()
             updateAudioStateInFirestore()
             startObservers()
             startHeartbeatLoop()
@@ -108,6 +119,38 @@ class RoomViewModel(
     }
 
     private fun startObservers() {
+        // Live audio route updates (Bluetooth / wired / USB / speaker / earpiece)
+        listenersJobs += viewModelScope.launch {
+            voiceEngine.audioRoute.routeState.collect { route ->
+                _uiState.update {
+                    it.copy(
+                        audioRoute = route.activeRoute,
+                        audioDeviceLabel = route.deviceLabel,
+                        hasExternalHeadset = route.hasExternalHeadset,
+                        speakerphoneOn = route.activeRoute == AudioRouteKind.SPEAKER,
+                    )
+                }
+                if (!cleanedUp) {
+                    updateCallNotification()
+                    refreshDiagnostics()
+                }
+            }
+        }
+
+        // Commands triggered from the ongoing call notification (Mute / Hang Up)
+        listenersJobs += viewModelScope.launch {
+            CallSessionBridge.commands.collect { command ->
+                if (cleanedUp) return@collect
+                when (command) {
+                    CallServiceCommand.ToggleMute -> toggleMute()
+                    CallServiceCommand.HangUp -> {
+                        leaveRoomCleanly()
+                        _uiState.update { it.copy(shouldExitRoom = true) }
+                    }
+                }
+            }
+        }
+
         // Room metadata observer
         listenersJobs += viewModelScope.launch {
             repository.observeRoom(roomCode)
@@ -237,12 +280,18 @@ class RoomViewModel(
         _uiState.update {
             it.copy(
                 micPermissionGranted = granted,
-                myMuted = if (granted) false else true,
+                myMuted = !granted,
             )
         }
         voiceEngine.updateMicPermission(granted)
         voiceEngine.setMuted(!granted)
+        updateCallNotification()
         viewModelScope.launch { updateAudioStateInFirestore() }
+        refreshDiagnostics()
+    }
+
+    fun onBluetoothPermissionResult() {
+        voiceEngine.onBluetoothPermissionUpdated()
         refreshDiagnostics()
     }
 
@@ -252,15 +301,17 @@ class RoomViewModel(
         val newMuted = !state.myMuted
         _uiState.update { it.copy(myMuted = newMuted) }
         voiceEngine.setMuted(newMuted)
+        updateCallNotification()
         viewModelScope.launch { updateAudioStateInFirestore() }
         refreshDiagnostics()
     }
 
     fun toggleSpeakerphone() {
-        val next = !_uiState.value.speakerphoneOn
-        _uiState.update { it.copy(speakerphoneOn = next) }
-        voiceEngine.setSpeakerphone(next)
-        viewModelScope.launch { profileStore.saveSpeakerphoneDefault(next) }
+        val hasHeadset = voiceEngine.audioRoute.hasExternalHeadset()
+        val preferredSpeaker = voiceEngine.toggleAudioRoute()
+        if (!hasHeadset) {
+            viewModelScope.launch { profileStore.saveSpeakerphoneDefault(preferredSpeaker) }
+        }
         refreshDiagnostics()
     }
 
@@ -318,6 +369,18 @@ class RoomViewModel(
         }
     }
 
+    private fun updateCallNotification() {
+        if (cleanedUp) return
+        val state = _uiState.value
+        if (!state.micPermissionGranted) return
+        VoiceCallService.startOrUpdate(
+            context = context,
+            roomCode = roomCode,
+            deviceLabel = voiceEngine.audioRoute.currentDeviceLabel(),
+            muted = state.myMuted,
+        )
+    }
+
     private suspend fun updateAudioStateInFirestore() {
         val state = _uiState.value
         val audioState = when {
@@ -343,6 +406,7 @@ class RoomViewModel(
         listenersJobs.forEach { it.cancel() }
         listenersJobs.clear()
 
+        VoiceCallService.stop(context)
         voiceEngine.shutdown()
         repository.leaveRoom(roomCode, myDisplayName, peerUids)
     }
@@ -353,6 +417,7 @@ class RoomViewModel(
             heartbeatJob?.cancel()
             statsJob?.cancel()
             listenersJobs.forEach { it.cancel() }
+            VoiceCallService.stop(context)
             voiceEngine.shutdown()
         }
         super.onCleared()
