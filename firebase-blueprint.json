@@ -1,0 +1,217 @@
+{
+  "entities": {
+    "VoiceRoom": {
+      "title": "VoiceRoom",
+      "description": "Metadata and atomic membership state for a private voice room (max 10 participants).",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Short uppercase alphanumeric room code matching the document ID (4-16 chars)."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who created the room (immutable)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "closed"],
+          "description": "Lifecycle status of the room."
+        },
+        "participantCount": {
+          "type": "integer",
+          "description": "Current active participant count (0..10), strictly equal to memberUids size."
+        },
+        "maxParticipants": {
+          "type": "integer",
+          "description": "Maximum allowed participants (always 10, immutable)."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of current member Firebase Auth UIDs (max 10)."
+        },
+        "memberHeartbeats": {
+          "type": "object",
+          "description": "Map from member UID to latest heartbeat Timestamp for stale-member cleanup."
+        },
+        "lastEvictedUid": {
+          "type": "string",
+          "description": "Optional UID of the most recently evicted stale participant."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Room expiry timestamp (max 24h after creation, immutable)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "roomCode",
+        "hostUid",
+        "status",
+        "participantCount",
+        "maxParticipants",
+        "memberUids",
+        "memberHeartbeats",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomParticipant": {
+      "title": "RoomParticipant",
+      "description": "Presence and audio status for a user inside a voice room.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Participant nickname (1-24 chars)."
+        },
+        "avatarBase64": {
+          "type": "string",
+          "description": "Optional compressed JPEG data URI thumbnail (<= 180000 chars)."
+        },
+        "avatarColorIndex": {
+          "type": "integer",
+          "description": "Fallback avatar color index (0..7)."
+        },
+        "host": {
+          "type": "boolean",
+          "description": "Whether this participant created the room."
+        },
+        "muted": {
+          "type": "boolean",
+          "description": "Whether the participant microphone is muted."
+        },
+        "audioState": {
+          "type": "string",
+          "enum": ["connected", "connecting", "muted", "mic_denied", "reconnecting", "failed"],
+          "description": "Current audio/microphone state."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Join timestamp written with FieldValue.serverTimestamp()."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Heartbeat timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "avatarColorIndex",
+        "host",
+        "muted",
+        "audioState",
+        "joinedAt",
+        "lastSeenAt"
+      ]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Text or system message inside a voice room.",
+      "type": "object",
+      "properties": {
+        "senderId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the sender."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender nickname at send time (1-24 chars)."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body (1-500 chars)."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["chat", "system"],
+          "description": "Message type."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Message timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["senderId", "senderName", "text", "kind", "createdAt"]
+    },
+    "WebRtcSignal": {
+      "title": "WebRtcSignal",
+      "description": "Directed WebRTC signaling message (SDP offer/answer, ICE candidate, or bye) between room members.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID."
+        },
+        "toUid": {
+          "type": "string",
+          "description": "Recipient Firebase Auth UID."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["offer", "answer", "ice", "bye"],
+          "description": "WebRTC signal kind."
+        },
+        "sdp": {
+          "type": "string",
+          "description": "Optional SDP payload for offer/answer (<= 20000 chars)."
+        },
+        "candidate": {
+          "type": "string",
+          "description": "Optional ICE candidate SDP string (<= 2048 chars)."
+        },
+        "sdpMid": {
+          "type": "string",
+          "description": "Optional ICE candidate sdpMid (<= 64 chars)."
+        },
+        "sdpMLineIndex": {
+          "type": "integer",
+          "description": "Optional ICE candidate m-line index (0..32)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Signal timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["fromUid", "toUid", "kind", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/VoiceRoom" },
+      "description": "Private voice rooms indexed by shareable uppercase room code."
+    },
+    "/rooms/{roomId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/RoomParticipant" },
+      "description": "Active participants inside a voice room."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Text chat and system event messages inside a voice room."
+    },
+    "/rooms/{roomId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/WebRtcSignal" },
+      "description": "Ephemeral WebRTC SDP and ICE signaling documents between room members."
+    }
+  }
+}

@@ -1,0 +1,122 @@
+<resources>
+    <string name="app_name">Voice Room</string>
+    <string name="app_tagline">Приватные голосовые комнаты для друзей</string>
+
+    <!-- Auth -->
+    <string name="auth_title">Собирайтесь и общайтесь</string>
+    <string name="auth_subtitle">Войдите через Google, чтобы создавать приватные голосовые комнаты до 10 участников и общаться в реальном времени.</string>
+    <string name="auth_sign_in_google">Войти через Google</string>
+    <string name="auth_sign_out">Выйти из аккаунта</string>
+    <string name="auth_privacy_note">Аккаунт используется только для безопасного доступа к комнатам и сигналингу WebRTC.</string>
+
+    <!-- Profile / Home -->
+    <string name="home_profile_eyebrow">ВАШ ПРОФИЛЬ</string>
+    <string name="home_edit_profile">Профиль</string>
+    <string name="home_nickname_label">Твой никнейм</string>
+    <string name="home_nickname_hint">Например, Parviz</string>
+    <string name="home_pick_avatar">Выбрать аватар</string>
+    <string name="home_change_avatar">Изменить фото</string>
+    <string name="home_remove_avatar">Убрать фото</string>
+    <string name="home_room_section_eyebrow">ГОЛОСОВАЯ КОМНАТА</string>
+    <string name="home_create_title">Создать комнату</string>
+    <string name="home_create_subtitle">Сгенерируем короткий код для приглашения друзей</string>
+    <string name="home_create_button">Создать</string>
+    <string name="home_join_title">Войти по коду</string>
+    <string name="home_room_code_label">Код комнаты</string>
+    <string name="home_room_code_hint">Например, K7M9P2</string>
+    <string name="home_join_button">Войти</string>
+    <string name="home_diagnostics_button">Диагностика</string>
+    <string name="home_limit_hint">До 10 участников · Аудио передаётся напрямую через WebRTC. В сложных сетях/VPN может понадобиться TURN-сервер.</string>
+
+    <!-- Validation & Errors -->
+    <string name="error_empty_nickname">Введите никнейм (от 1 до 24 символов).</string>
+    <string name="error_invalid_room_code">Код комнаты должен содержать 4–16 латинских букв или цифр.</string>
+    <string name="error_room_not_found">Комната с таким кодом не найдена.</string>
+    <string name="error_room_closed">Эта комната уже закрыта.</string>
+    <string name="error_room_expired">Срок действия комнаты истёк. Создайте новую комнату.</string>
+    <string name="error_room_full">В комнате уже 10 из 10 участников. Нет свободных мест.</string>
+    <string name="error_avatar_too_large">Не удалось обработать изображение. Попробуйте другое фото.</string>
+    <string name="error_generic">Произошла ошибка. Проверьте подключение к интернету.</string>
+    <string name="error_mic_denied_banner">Доступ к микрофону запрещён — вы слышите других и можете писать в чат, но ваш голос не передаётся.</string>
+    <string name="error_mic_grant_action">Разрешить</string>
+    <string name="error_mic_settings_action">Настройки</string>
+
+    <!-- Room -->
+    <string name="room_eyebrow">АКТИВНАЯ КОМНАТА</string>
+    <string name="room_title_format">Комната %1$s</string>
+    <string name="room_count_format">%1$d/%2$d</string>
+    <string name="room_tab_voice">Участники</string>
+    <string name="room_tab_chat">Чат</string>
+    <string name="room_copy_invite">Копировать код</string>
+    <string name="room_share_invite">Поделиться</string>
+    <string name="room_invite_copied">Код комнаты скопирован: %1$s</string>
+    <string name="room_share_text">Присоединяйся к голосовой комнате Voice Room! Код: %1$s</string>
+    <string name="room_host_badge">Создатель</string>
+    <string name="room_you_suffix"> (вы)</string>
+    <string name="room_status_connected">Подключено · Микрофон активен</string>
+    <string name="room_status_muted">Подключено · Микрофон выключен</string>
+    <string name="room_status_connecting">Подключение аудио…</string>
+    <string name="room_status_mic_denied">Без микрофона (режим слушателя)</string>
+    <string name="room_status_reconnecting">Переподключение…</string>
+    <string name="room_volume_label">Громкость</string>
+    <string name="room_volume_value_format">%1$d%%</string>
+    <string name="room_mute">Выключить</string>
+    <string name="room_unmute">Включить</string>
+    <string name="room_speaker">Динамик</string>
+    <string name="room_earpiece">Трубка</string>
+    <string name="room_leave">Выйти</string>
+    <string name="room_close_dialog_title">Выйти из комнаты?</string>
+    <string name="room_close_dialog_body">Микрофон, аудиоканалы и соединения WebRTC будут аккуратно освобождены.</string>
+    <string name="room_close_confirm">Выйти</string>
+    <string name="room_cancel">Отмена</string>
+    <string name="room_mesh_hint">Индивидуальная громкость настраивается локально только на вашем устройстве.</string>
+    <string name="room_peer_state_connected">В эфире</string>
+    <string name="room_peer_state_connecting">Соединение…</string>
+    <string name="room_peer_state_muted">Микрофон выкл.</string>
+    <string name="room_peer_state_mic_denied">Без микрофона</string>
+    <string name="room_peer_state_reconnecting">Переподключение…</string>
+    <string name="room_peer_state_failed">Нет связи (ICE)</string>
+
+    <!-- Chat -->
+    <string name="chat_empty_title">Сообщений пока нет</string>
+    <string name="chat_empty_subtitle">Напишите привет друзьям или отправьте ссылку-приглашение.</string>
+    <string name="chat_input_hint">Написать сообщение…</string>
+    <string name="chat_send_cd">Отправить сообщение</string>
+
+    <!-- Diagnostics -->
+    <string name="diag_title">Диагностика связи</string>
+    <string name="diag_subtitle">Проверка микрофона, маршрутизации звука, сигналинга и WebRTC</string>
+    <string name="diag_mic_permission">Разрешение микрофона</string>
+    <string name="diag_audio_device">Аудиоустройство и режим</string>
+    <string name="diag_signaling">Сигналинг (Firestore)</string>
+    <string name="diag_ice_servers">Конфигурация STUN / TURN</string>
+    <string name="diag_ice_state">Состояние ICE соединений</string>
+    <string name="diag_topology">Топология аудио</string>
+    <string name="diag_topology_value">Mesh WebRTC (до 10 участников, макс. 9 соединений на устройство)</string>
+    <string name="diag_turn_configured">TURN настроен (надёжный обход строгих NAT и VPN)</string>
+    <string name="diag_turn_missing">Только STUN (TURN не задан — возможны сбои в строгих NAT/VPN)</string>
+    <string name="diag_troubleshooting_title">Рекомендации по устранению проблем</string>
+    <string name="diag_troubleshooting_body">• Если вы не слышите собеседника, проверьте индивидуальную громкость и кнопку «Динамик».\n• При состоянии ICE «FAILED» или «DISCONNECTED» в мобильных сетях или VPN требуется собственный TURN-сервер (укажите TURN_URL, TURN_USERNAME и TURN_CREDENTIAL через конфигурацию сборки).\n• Полнодуплексное эхоподавление (AEC) и шумоподавление (NS) включаются автоматически на поддерживаемых устройствах.\n• Эмулятор Android не заменяет тест на двух физических телефонах.</string>
+
+    <!-- Accessibility / General -->
+    <string name="cd_back">Назад</string>
+    <string name="cd_diagnostics">Открыть диагностику</string>
+    <string name="cd_avatar">Аватар участника</string>
+    <string name="cd_logo">Логотип Voice Room</string>
+    <string name="cd_copy_code">Скопировать код комнаты</string>
+    <string name="cd_share_code">Поделиться приглашением</string>
+    <string name="cd_mute_toggle">Переключить микрофон</string>
+    <string name="cd_speaker_toggle">Переключить динамик</string>
+    <string name="cd_leave_room">Покинуть комнату</string>
+    <string name="state_granted">Разрешено</string>
+    <string name="state_denied">Запрещено</string>
+    <string name="state_ok">Подключено</string>
+    <string name="state_idle">Ожидание комнаты</string>
+    <string name="state_offline">Нет соединения</string>
+    <string name="common_ok">Понятно</string>
+    <string name="diag_no_peers">Нет активных WebRTC-соединений.</string>
+    <string name="diag_peer_label">Участник %1$s…</string>
+    <string name="diag_peer_details_format">Соединение: %1$s · Сигналинг: %2$s · Звук: %3$s</string>
+    <string name="diag_audio_yes">да</string>
+    <string name="diag_audio_no">нет</string>
+</resources>

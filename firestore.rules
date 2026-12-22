@@ -1,0 +1,316 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 16 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function isRoomMember(roomId) {
+      return exists(roomPath(roomId)) &&
+             request.auth.uid in get(roomPath(roomId)).data.memberUids;
+    }
+
+    function isRoomMemberAfter(roomId) {
+      return existsAfter(roomPath(roomId)) &&
+             request.auth.uid in getAfter(roomPath(roomId)).data.memberUids;
+    }
+
+    function isRoomHost(roomId) {
+      return exists(roomPath(roomId)) &&
+             get(roomPath(roomId)).data.hostUid == request.auth.uid;
+    }
+
+    function isRoomActive(roomId) {
+      return exists(roomPath(roomId)) &&
+             get(roomPath(roomId)).data.status == 'active' &&
+             get(roomPath(roomId)).data.expiresAt > request.time;
+    }
+
+    function isRoomActiveAfter(roomId) {
+      return existsAfter(roomPath(roomId)) &&
+             getAfter(roomPath(roomId)).data.status == 'active' &&
+             getAfter(roomPath(roomId)).data.expiresAt > request.time;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidRoom(data) {
+      return isValidRoomCode(data.roomCode) &&
+             data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.status in ['active', 'closed'] &&
+             data.maxParticipants == 10 &&
+             data.memberUids is list &&
+             data.memberUids.size() <= 10 &&
+             (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
+             data.participantCount is int &&
+             data.participantCount >= 0 &&
+             data.participantCount <= 10 &&
+             data.participantCount == data.memberUids.size() &&
+             data.memberHeartbeats is map &&
+             data.memberHeartbeats.size() <= 10 &&
+             (!('lastEvictedUid' in data) || (data.lastEvictedUid is string && data.lastEvictedUid.size() <= 128)) &&
+             data.expiresAt is timestamp &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidParticipant(data, participantId) {
+      return data.userId is string &&
+             data.userId == participantId &&
+             data.userId.size() <= 128 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 24 &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 180000)) &&
+             data.avatarColorIndex is int &&
+             data.avatarColorIndex >= 0 &&
+             data.avatarColorIndex <= 7 &&
+             data.host is bool &&
+             data.muted is bool &&
+             data.audioState in ['connected', 'connecting', 'muted', 'mic_denied', 'reconnecting', 'failed'] &&
+             data.joinedAt is timestamp &&
+             isValidTimestamp(data.lastSeenAt);
+    }
+
+    function isValidMessage(data) {
+      return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 24 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             data.kind in ['chat', 'system'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSignal(data) {
+      return data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128 &&
+             data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128 &&
+             data.kind in ['offer', 'answer', 'ice', 'bye'] &&
+             (!('sdp' in data) || (data.sdp is string && data.sdp.size() <= 20000)) &&
+             (!('candidate' in data) || (data.candidate is string && data.candidate.size() <= 2048)) &&
+             (!('sdpMid' in data) || (data.sdpMid is string && data.sdpMid.size() <= 64)) &&
+             (!('sdpMLineIndex' in data) || (data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isStaleInRoom(roomData, uid) {
+      return !(uid in roomData.memberHeartbeats) ||
+             (roomData.memberHeartbeats[uid] is timestamp &&
+              roomData.memberHeartbeats[uid] < request.time - duration.value(90, 's'));
+    }
+
+    // --- ROOMS ---
+    match /rooms/{roomId} {
+      // Exact room lookup allowed for authenticated users who know the room code
+      allow get: if isSignedIn() && isValidRoomCode(roomId);
+
+      // List only rooms where the caller is a member
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidRoomCode(roomId) &&
+                       isValidRoom(incoming()) &&
+                       incoming().roomCode == roomId &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       incoming().maxParticipants == 10 &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().memberUids[0] == request.auth.uid &&
+                       incoming().participantCount == 1 &&
+                       incoming().memberHeartbeats.keys().hasOnly([request.auth.uid]) &&
+                       incoming().memberHeartbeats[request.auth.uid] is timestamp &&
+                       incoming().memberHeartbeats[request.auth.uid] <= request.time &&
+                       incoming().expiresAt > request.time &&
+                       incoming().expiresAt <= request.time + duration.value(24, 'h') &&
+                       incoming().createdAt <= request.time &&
+                       incoming().keys().hasAll([
+                         'roomCode', 'hostUid', 'status', 'participantCount',
+                         'maxParticipants', 'memberUids', 'memberHeartbeats',
+                         'expiresAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'roomCode', 'hostUid', 'status', 'participantCount',
+                         'maxParticipants', 'memberUids', 'memberHeartbeats',
+                         'lastEvictedUid', 'expiresAt', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(roomId) &&
+                       isValidRoom(incoming()) &&
+                       existing().status == 'active' &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().maxParticipants == existing().maxParticipants &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().expiresAt == existing().expiresAt &&
+                       (
+                         // Action 1: Join active non-expired room when capacity < 10
+                         (
+                           existing().expiresAt > request.time &&
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().memberUids.size() < 10 &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().memberUids.hasAll(existing().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                           incoming().memberHeartbeats[request.auth.uid] is timestamp &&
+                           incoming().memberHeartbeats[request.auth.uid] <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'participantCount', 'memberHeartbeats', 'updatedAt'])
+                         ) ||
+                         // Action 2: Leave room (member removes self)
+                         (
+                           (request.auth.uid in existing().memberUids) &&
+                           !(request.auth.uid in incoming().memberUids) &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           !(request.auth.uid in incoming().memberHeartbeats) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'participantCount', 'memberHeartbeats', 'status', 'updatedAt'])
+                         ) ||
+                         // Action 3: Member heartbeat update
+                         (
+                           (request.auth.uid in existing().memberUids) &&
+                           incoming().memberHeartbeats[request.auth.uid] is timestamp &&
+                           incoming().memberHeartbeats[request.auth.uid] <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberHeartbeats', 'updatedAt'])
+                         ) ||
+                         // Action 4: Evict a single stale participant (>90s inactive)
+                         (
+                           ('lastEvictedUid' in incoming()) &&
+                           incoming().lastEvictedUid in existing().memberUids &&
+                           incoming().lastEvictedUid != request.auth.uid &&
+                           !(incoming().lastEvictedUid in incoming().memberUids) &&
+                           isStaleInRoom(existing(), incoming().lastEvictedUid) &&
+                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                           existing().memberUids.hasAll(incoming().memberUids) &&
+                           !(incoming().lastEvictedUid in incoming().memberHeartbeats) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'participantCount', 'memberHeartbeats', 'lastEvictedUid', 'updatedAt'])
+                         ) ||
+                         // Action 5: Host closes room (terminal state)
+                         (
+                           existing().hostUid == request.auth.uid &&
+                           incoming().status == 'closed' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidRoomCode(roomId) && existing().hostUid == request.auth.uid;
+
+      // --- PARTICIPANTS SUBCOLLECTION ---
+      match /participants/{participantId} {
+        allow get, list: if isSignedIn() && isRoomMember(roomId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(participantId) &&
+                         participantId == request.auth.uid &&
+                         isValidParticipant(incoming(), participantId) &&
+                         incoming().joinedAt <= request.time &&
+                         incoming().host == (getAfter(roomPath(roomId)).data.hostUid == request.auth.uid) &&
+                         isRoomActiveAfter(roomId) &&
+                         isRoomMemberAfter(roomId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'displayName', 'avatarColorIndex',
+                           'host', 'muted', 'audioState', 'joinedAt', 'lastSeenAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'displayName', 'avatarBase64', 'avatarColorIndex',
+                           'host', 'muted', 'audioState', 'joinedAt', 'lastSeenAt'
+                         ]);
+
+        allow update: if isSignedIn() &&
+                         isValidId(participantId) &&
+                         participantId == request.auth.uid &&
+                         isValidParticipant(incoming(), participantId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().joinedAt == existing().joinedAt &&
+                         incoming().host == existing().host &&
+                         isRoomMember(roomId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'avatarBase64', 'avatarColorIndex',
+                           'muted', 'audioState', 'lastSeenAt'
+                         ]);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(participantId) &&
+                         (
+                           participantId == request.auth.uid ||
+                           isRoomHost(roomId) ||
+                           (exists(roomPath(roomId)) && isStaleInRoom(get(roomPath(roomId)).data, participantId))
+                         );
+      }
+
+      // --- MESSAGES SUBCOLLECTION ---
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && isRoomMember(roomId);
+
+        allow create: if isSignedIn() &&
+                         isValidId(messageId) &&
+                         isValidMessage(incoming()) &&
+                         incoming().senderId == request.auth.uid &&
+                         isRoomActive(roomId) &&
+                         isRoomMember(roomId) &&
+                         incoming().keys().hasAll(['senderId', 'senderName', 'text', 'kind', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'senderName', 'text', 'kind', 'createdAt']);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(messageId) &&
+                         (existing().senderId == request.auth.uid || isRoomHost(roomId));
+      }
+
+      // --- WEBRTC SIGNALS SUBCOLLECTION ---
+      match /signals/{signalId} {
+        allow get: if isSignedIn() &&
+                      isValidId(signalId) &&
+                      (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+
+        // Matches client query: .whereEqualTo("toUid", myUid)
+        allow list: if isSignedIn() && existing().toUid == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(signalId) &&
+                         isValidSignal(incoming()) &&
+                         incoming().fromUid == request.auth.uid &&
+                         incoming().toUid != request.auth.uid &&
+                         isRoomActive(roomId) &&
+                         isRoomMember(roomId) &&
+                         incoming().keys().hasAll(['fromUid', 'toUid', 'kind', 'createdAt']) &&
+                         incoming().keys().hasOnly(['fromUid', 'toUid', 'kind', 'sdp', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt']);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(signalId) &&
+                         (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+      }
+    }
+  }
+}

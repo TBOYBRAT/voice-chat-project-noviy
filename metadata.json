@@ -1,0 +1,7 @@
+{
+  "name": "Voice Room",
+  "description": "Голосовые комнаты для друзей с поддержкой WebRTC и текстового чата",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
