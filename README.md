@@ -34,3 +34,14 @@ TURN_CREDENTIAL=your_credential
 ## Архитектурные ограничения и проверка
 - **Топология аудио**: используется Mesh WebRTC (до 10 участников, максимум 9 соединений на устройство). Для комнат большего размера или слабых мобильных сетей рекомендуется переход на SFU (например, LiveKit или mediasoup).
 - **Проверка голосовой связи**: эмулятор Android не позволяет полноценно проверить реальную маршрутизацию микрофона/динамика и многопользовательский WebRTC. Финальную проверку качества звука следует проводить минимум на **двух физических Android-устройствах** в разных сетях (Wi-Fi и мобильный интернет).
+
+## Веб-версия (PWA) для iPhone и ПК
+В папке `web/` находится веб-версия **Voice Room**, полностью совместимая с Android-приложением (те же комнаты, участники, аватарки, чат и голосовой сигналинг WebRTC).
+
+### Одноразовая настройка публикации через GitHub Pages
+1. В репозитории GitHub откройте **Settings → Pages** и в разделе **Build and deployment → Source** выберите **GitHub Actions**.
+2. В **Firebase Console → Project settings → Your apps** нажмите **Add app → Web (`</>`)**, зарегистрируйте веб-приложение и скопируйте объект `firebaseConfig` (в формате JSON с двойными кавычками вокруг ключей: `apiKey`, `authDomain`, `projectId`, `appId`).
+3. В **Firebase Console → Authentication → Settings → Authorized domains** добавьте ваш домен GitHub Pages (например, `ваш-логин.github.io`).
+4. В репозитории GitHub откройте **Settings → Secrets and variables → Actions** и добавьте секрет **`FIREBASE_WEB_CONFIG_JSON`** с этим JSON. (Секрет `FIRESTORE_DATABASE_ID` уже используется; при наличии TURN-сервера можно также добавить `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL`.)
+5. Откройте вкладку **Actions → Deploy Web App (GitHub Pages)** и нажмите **Run workflow**. После завершения откройте выданную HTTPS-ссылку на iPhone в Safari и при желании добавьте на экран «Домой».
+

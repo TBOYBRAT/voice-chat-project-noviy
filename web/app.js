@@ -1,0 +1,1319 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  signOut,
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+  runTransaction,
+  onSnapshot,
+  query,
+  where,
+  orderBy,
+  limitToLast,
+  serverTimestamp,
+  deleteField,
+  Timestamp,
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { WebRtcVoiceEngine } from "./webrtc.js";
+
+const MAX_ROOM_PARTICIPANTS = 10;
+const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
+const HEARTBEAT_INTERVAL_MS = 25_000;
+const ROOM_TTL_HOURS = 12;
+const PROFILE_STORAGE_KEY = "voice_room_web_profile_v1";
+
+const AVATAR_PALETTE = [
+  "#6E5CE6",
+  "#2EB897",
+  "#4A90E2",
+  "#E06D9E",
+  "#E69D45",
+  "#8E63CE",
+  "#38B2AC",
+  "#5E7CE2",
+];
+
+// DOM helpers
+const $ = (id) => document.getElementById(id);
+
+const screens = {
+  loading: $("screen-loading"),
+  configError: $("screen-config-error"),
+  auth: $("screen-auth"),
+  home: $("screen-home"),
+  room: $("screen-room"),
+};
+
+function showScreen(name) {
+  Object.entries(screens).forEach(([key, el]) => {
+    el.classList.toggle("hidden", key !== name);
+  });
+}
+
+let toastTimer = null;
+function showToast(text) {
+  const el = $("toast");
+  el.textContent = text;
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+}
+
+function setBanner(id, message) {
+  const el = $(id);
+  if (!message) {
+    el.textContent = "";
+    el.classList.add("hidden");
+  } else {
+    el.textContent = message;
+    el.classList.remove("hidden");
+  }
+}
+
+function normalizeRoomCode(raw) {
+  return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
+}
+
+function isValidRoomCode(code) {
+  return code.length >= 4 && code.length <= 16 && /^[A-Z0-9]+$/.test(code);
+}
+
+function generateRoomCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+function sanitizeNickname(raw) {
+  return String(raw || "").trim().replace(/\s+/g, " ").slice(0, 24);
+}
+
+function hashSeed(seed) {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) {
+    h = (Math.imul(31, h) + seed.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h) % AVATAR_PALETTE.length;
+}
+
+function loadLocalProfile(uid, fallbackName) {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || "{}");
+  } catch (_) {
+    saved = {};
+  }
+  return {
+    nickname: sanitizeNickname(saved.nickname || fallbackName || ""),
+    avatarBase64:
+      typeof saved.avatarBase64 === "string" &&
+      saved.avatarBase64.startsWith("data:image/") &&
+      saved.avatarBase64.length <= 180_000
+        ? saved.avatarBase64
+        : null,
+    avatarColorIndex:
+      typeof saved.avatarColorIndex === "number"
+        ? Math.max(0, Math.min(7, saved.avatarColorIndex))
+        : hashSeed(uid || fallbackName || "vr"),
+  };
+}
+
+function saveLocalProfile(profile) {
+  try {
+    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  } catch (_) {
+    // ignore storage quota errors
+  }
+}
+
+function buildAvatarElement(displayName, colorIndex, avatarBase64, sizeClass, speaking = false) {
+  const div = document.createElement("div");
+  div.className = `avatar ${sizeClass}${speaking ? " speaking" : ""}`;
+  div.style.background = AVATAR_PALETTE[(colorIndex || 0) % AVATAR_PALETTE.length];
+
+  if (avatarBase64 && avatarBase64.startsWith("data:image/") && avatarBase64.length <= 180_000) {
+    const img = document.createElement("img");
+    img.src = avatarBase64;
+    img.alt = displayName || "Аватар";
+    div.appendChild(img);
+  } else {
+    const initials = (displayName || "?")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || "")
+      .join("");
+    div.textContent = initials || "?";
+  }
+  return div;
+}
+
+function localizeRtcState(raw) {
+  switch (String(raw || "").toUpperCase()) {
+    case "NEW": return "Подготовка";
+    case "CHECKING": return "Поиск пути…";
+    case "CONNECTING": return "Подключение…";
+    case "CONNECTED": return "Подключено";
+    case "COMPLETED": return "Стабильно";
+    case "DISCONNECTED": return "Потеря связи";
+    case "FAILED": return "Ошибка связи";
+    case "CLOSED": return "Закрыто";
+    case "STABLE": return "Стабильно";
+    case "HAVE_LOCAL_OFFER":
+    case "HAVE-LOCAL-OFFER": return "Ожидание ответа";
+    case "HAVE_REMOTE_OFFER":
+    case "HAVE-REMOTE-OFFER": return "Получен запрос";
+    default: return raw || "—";
+  }
+}
+
+function peerBadge(participant, isSelf) {
+  if (participant.audioState === "mic_denied") return { label: "Без микрофона", cls: "pill-amber" };
+  if (participant.audioState === "muted" || participant.muted) return { label: "Микрофон выкл.", cls: "pill-violet" };
+  if (participant.audioState === "connected") return { label: isSelf ? "В эфире" : "Подключён", cls: "pill-mint" };
+  if (participant.audioState === "reconnecting") return { label: "Переподключение…", cls: "pill-amber" };
+  if (participant.audioState === "failed") return { label: "Нет связи", cls: "pill-rose" };
+  return { label: "Соединение…", cls: "pill-violet" };
+}
+
+function mapFirestoreError(err) {
+  const code = err?.code || "";
+  if (code === "permission-denied" || String(err?.message || "").includes("PERMISSION_DENIED")) {
+    return "Недостаточно прав или комната больше недоступна.";
+  }
+  if (code === "unavailable") {
+    return "Нет связи с сервером. Проверьте подключение к интернету.";
+  }
+  return err?.message || "Произошла ошибка Firestore.";
+}
+
+// App State
+const state = {
+  app: null,
+  auth: null,
+  db: null,
+  turnConfig: {},
+  user: null,
+  profile: loadLocalProfile("", ""),
+  roomCode: null,
+  room: null,
+  participants: [],
+  messages: [],
+  unsubscribers: [],
+  handledSignalIds: new Set(),
+  heartbeatTimer: null,
+  speakingTimer: null,
+  speakingUids: new Set(),
+  voiceEngine: null,
+  signalingStatus: "idle",
+  lastError: null,
+  isBusy: false,
+  isLeaving: false,
+  pendingUrlRoomCode: normalizeRoomCode(new URLSearchParams(window.location.search).get("room") || ""),
+};
+
+// Register PWA service worker
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+// Validate runtime config
+function getConfig() {
+  const cfg = window.VOICE_ROOM_CONFIG;
+  if (!cfg || !cfg.firebase || !cfg.firebase.apiKey || !cfg.firebase.projectId || !cfg.databaseId) {
+    return null;
+  }
+  if (String(cfg.firebase.apiKey).startsWith("YOUR_")) {
+    return null;
+  }
+  return cfg;
+}
+
+// Boot
+function init() {
+  const cfg = getConfig();
+  if (!cfg) {
+    showScreen("configError");
+    return;
+  }
+
+  state.turnConfig = cfg.turn || {};
+  state.app = initializeApp(cfg.firebase);
+  state.auth = getAuth(state.app);
+  state.db = getFirestore(state.app, cfg.databaseId);
+
+  wireEvents();
+
+  getRedirectResult(state.auth).catch((err) => {
+    if (err?.code && err.code !== "auth/no-current-user") {
+      setBanner("auth-error", err.message || "Не удалось завершить вход через Google.");
+    }
+  });
+
+  onAuthStateChanged(state.auth, (user) => {
+    state.user = user;
+    if (!user) {
+      cleanupRoomLocalOnly();
+      showScreen("auth");
+      return;
+    }
+
+    state.profile = loadLocalProfile(user.uid, user.displayName);
+    renderProfileUI();
+
+    if (state.pendingUrlRoomCode && !$("input-room-code").value) {
+      $("input-room-code").value = state.pendingUrlRoomCode;
+    }
+    if (!state.roomCode) {
+      showScreen("home");
+    }
+  });
+}
+
+function renderProfileUI() {
+  $("input-nickname").value = state.profile.nickname;
+  const preview = $("profile-avatar-preview");
+  preview.replaceWith(
+    Object.assign(
+      buildAvatarElement(
+        state.profile.nickname || "?",
+        state.profile.avatarColorIndex,
+        state.profile.avatarBase64,
+        "avatar-lg"
+      ),
+      { id: "profile-avatar-preview" }
+    )
+  );
+  $("avatar-btn-label").textContent = state.profile.avatarBase64 ? "Изменить фото" : "Выбрать аватар";
+  $("btn-remove-avatar").classList.toggle("hidden", !state.profile.avatarBase64);
+}
+
+async function handleAvatarFile(file) {
+  if (!file) return;
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Не удалось прочитать изображение."));
+        el.src = reader.result;
+      };
+      reader.onerror = () => reject(new Error("Не удалось открыть файл."));
+      reader.readAsDataURL(file);
+    });
+
+    const side = Math.min(img.width, img.height);
+    const sx = (img.width - side) / 2;
+    const sy = (img.height - side) / 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, 128, 128);
+
+    let quality = 0.78;
+    let dataUrl = canvas.toDataURL("image/jpeg", quality);
+    while (dataUrl.length > 80_000 && quality > 0.4) {
+      quality -= 0.1;
+      dataUrl = canvas.toDataURL("image/jpeg", quality);
+    }
+    state.profile.avatarBase64 = dataUrl;
+    saveLocalProfile(state.profile);
+    renderProfileUI();
+    showToast("Аватар сохранён");
+  } catch (err) {
+    setBanner("home-error", err.message || "Не удалось обработать изображение.");
+  }
+}
+
+async function handleSignIn() {
+  setBanner("auth-error", "");
+  const btn = $("btn-google-signin");
+  const label = $("auth-btn-label");
+  btn.disabled = true;
+  label.textContent = "Вход…";
+
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+
+  try {
+    await signInWithPopup(state.auth, provider);
+  } catch (err) {
+    const code = err?.code || "";
+    if (
+      code === "auth/popup-blocked" ||
+      code === "auth/operation-not-supported-in-this-environment" ||
+      code === "auth/popup-closed-by-user"
+    ) {
+      if (code !== "auth/popup-closed-by-user") {
+        await signInWithRedirect(state.auth, provider).catch((redirErr) => {
+          setBanner("auth-error", redirErr.message || "Не удалось открыть вход через Google.");
+        });
+      }
+    } else if (code === "auth/unauthorized-domain") {
+      setBanner(
+        "auth-error",
+        "Этот домен ещё не добавлен в Firebase Console → Authentication → Settings → Authorized domains."
+      );
+    } else {
+      setBanner("auth-error", err?.message || "Ошибка входа через Google.");
+    }
+  } finally {
+    btn.disabled = false;
+    label.textContent = "Войти через Google";
+  }
+}
+
+async function handleSignOut() {
+  if (state.roomCode) {
+    await leaveRoomCleanly();
+  }
+  await signOut(state.auth);
+}
+
+// Firestore Room Operations (matching RoomRepository.kt 1:1)
+async function createRoom() {
+  if (state.isBusy || !state.user) return;
+  const nickname = sanitizeNickname($("input-nickname").value);
+  if (!nickname) {
+    setBanner("home-error", "Введите никнейм (от 1 до 24 символов).");
+    return;
+  }
+  state.profile.nickname = nickname;
+  saveLocalProfile(state.profile);
+  setBanner("home-error", "");
+  setBusy(true);
+
+  const engine = prepareVoiceEngine(state.user.uid);
+  const micGranted = await engine.start(true);
+
+  try {
+    const uid = state.user.uid;
+    let roomCode = generateRoomCode();
+    for (let i = 0; i < 6; i++) {
+      const snap = await getDoc(doc(state.db, "rooms", roomCode));
+      if (!snap.exists()) break;
+      roomCode = generateRoomCode();
+    }
+
+    const roomRef = doc(state.db, "rooms", roomCode);
+    const partRef = doc(state.db, "rooms", roomCode, "participants", uid);
+    const expiresAt = Timestamp.fromMillis(Date.now() + ROOM_TTL_HOURS * 3_600_000);
+    const initialAudioState = micGranted ? "connected" : "mic_denied";
+
+    const roomPayload = {
+      roomCode,
+      hostUid: uid,
+      status: "active",
+      participantCount: 1,
+      maxParticipants: MAX_ROOM_PARTICIPANTS,
+      memberUids: [uid],
+      memberHeartbeats: { [uid]: serverTimestamp() },
+      expiresAt,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    const participantPayload = {
+      userId: uid,
+      displayName: nickname,
+      avatarColorIndex: state.profile.avatarColorIndex,
+      host: true,
+      muted: !micGranted,
+      audioState: initialAudioState,
+      joinedAt: serverTimestamp(),
+      lastSeenAt: serverTimestamp(),
+    };
+    if (state.profile.avatarBase64 && state.profile.avatarBase64.length <= 180_000) {
+      participantPayload.avatarBase64 = state.profile.avatarBase64;
+    }
+
+    const batch = writeBatch(state.db);
+    batch.set(roomRef, roomPayload);
+    batch.set(partRef, participantPayload);
+    await batch.commit();
+
+    sendSystemMessage(roomCode, uid, nickname, `Комната ${roomCode} создана. Поделитесь кодом или ссылкой с друзьями.`);
+    enterRoomScreen(roomCode, engine);
+  } catch (err) {
+    engine.shutdown();
+    setBanner("home-error", mapFirestoreError(err));
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function joinRoom() {
+  if (state.isBusy || !state.user) return;
+  const nickname = sanitizeNickname($("input-nickname").value);
+  if (!nickname) {
+    setBanner("home-error", "Введите никнейм (от 1 до 24 символов).");
+    return;
+  }
+  const roomCode = normalizeRoomCode($("input-room-code").value);
+  if (!isValidRoomCode(roomCode)) {
+    setBanner("home-error", "Код комнаты должен содержать 4–16 латинских букв или цифр.");
+    return;
+  }
+  state.profile.nickname = nickname;
+  saveLocalProfile(state.profile);
+  setBanner("home-error", "");
+  setBusy(true);
+
+  const engine = prepareVoiceEngine(state.user.uid);
+  const micGranted = await engine.start(true);
+
+  try {
+    const uid = state.user.uid;
+    const roomRef = doc(state.db, "rooms", roomCode);
+    const snap = await getDoc(roomRef);
+    if (!snap.exists()) {
+      throw new Error(`Комната ${roomCode} не найдена.`);
+    }
+    const data = snap.data();
+    if (data.status !== "active") {
+      throw new Error(`Комната ${roomCode} уже закрыта.`);
+    }
+    const expiresMs = data.expiresAt?.toMillis?.() || 0;
+    if (expiresMs <= Date.now()) {
+      throw new Error(`Срок действия комнаты ${roomCode} истёк.`);
+    }
+
+    // Evict a single stale participant (>90s inactive) when room is full
+    const membersNow = Array.isArray(data.memberUids) ? data.memberUids : [];
+    if (membersNow.length >= MAX_ROOM_PARTICIPANTS && !membersNow.includes(uid)) {
+      const heartbeats = data.memberHeartbeats || {};
+      const staleUid = membersNow.find((mUid) => {
+        if (mUid === uid) return false;
+        const ts = heartbeats[mUid]?.toMillis?.() || 0;
+        return Date.now() - ts > STALE_PARTICIPANT_THRESHOLD_MS;
+      });
+      if (staleUid) {
+        await evictStaleParticipant(roomCode, staleUid);
+      }
+    }
+
+    const partRef = doc(state.db, "rooms", roomCode, "participants", uid);
+    const initialAudioState = micGranted ? "connected" : "mic_denied";
+
+    // Mirror RoomRepository.kt: ALL reads BEFORE ALL writes!
+    await runTransaction(state.db, async (tx) => {
+      const freshSnap = await tx.get(roomRef);
+      if (!freshSnap.exists()) throw new Error(`Комната ${roomCode} не найдена.`);
+      const fresh = freshSnap.data();
+      if (fresh.status !== "active") throw new Error(`Комната ${roomCode} уже закрыта.`);
+      if ((fresh.expiresAt?.toMillis?.() || 0) <= Date.now()) {
+        throw new Error(`Срок действия комнаты ${roomCode} истёк.`);
+      }
+
+      const members = Array.isArray(fresh.memberUids) ? fresh.memberUids : [];
+      const alreadyMember = members.includes(uid);
+      if (!alreadyMember && members.length >= MAX_ROOM_PARTICIPANTS) {
+        throw new Error(`В комнате уже ${MAX_ROOM_PARTICIPANTS} из ${MAX_ROOM_PARTICIPANTS} участников.`);
+      }
+
+      const existingPartSnap = await tx.get(partRef);
+
+      const roomUpdate = {
+        [`memberHeartbeats.${uid}`]: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (!alreadyMember) {
+        const updatedMembers = [...members, uid];
+        roomUpdate.memberUids = updatedMembers;
+        roomUpdate.participantCount = updatedMembers.length;
+      }
+      tx.update(roomRef, roomUpdate);
+
+      if (existingPartSnap.exists()) {
+        const partUpdate = {
+          displayName: nickname,
+          avatarColorIndex: state.profile.avatarColorIndex,
+          muted: !micGranted,
+          audioState: initialAudioState,
+          lastSeenAt: serverTimestamp(),
+        };
+        if (state.profile.avatarBase64 && state.profile.avatarBase64.length <= 180_000) {
+          partUpdate.avatarBase64 = state.profile.avatarBase64;
+        }
+        tx.update(partRef, partUpdate);
+      } else {
+        const participantPayload = {
+          userId: uid,
+          displayName: nickname,
+          avatarColorIndex: state.profile.avatarColorIndex,
+          host: fresh.hostUid === uid,
+          muted: !micGranted,
+          audioState: initialAudioState,
+          joinedAt: serverTimestamp(),
+          lastSeenAt: serverTimestamp(),
+        };
+        if (state.profile.avatarBase64 && state.profile.avatarBase64.length <= 180_000) {
+          participantPayload.avatarBase64 = state.profile.avatarBase64;
+        }
+        tx.set(partRef, participantPayload);
+      }
+    });
+
+    sendSystemMessage(roomCode, uid, nickname, `${nickname} присоединился к комнате.`);
+    enterRoomScreen(roomCode, engine);
+  } catch (err) {
+    engine.shutdown();
+    setBanner("home-error", mapFirestoreError(err));
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function evictStaleParticipant(roomCode, staleUid) {
+  try {
+    const roomRef = doc(state.db, "rooms", roomCode);
+    const partRef = doc(state.db, "rooms", roomCode, "participants", staleUid);
+    await runTransaction(state.db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const members = Array.isArray(snap.data().memberUids) ? snap.data().memberUids : [];
+      if (!members.includes(staleUid)) return;
+      const updated = members.filter((u) => u !== staleUid);
+      tx.update(roomRef, {
+        memberUids: updated,
+        participantCount: updated.length,
+        [`memberHeartbeats.${staleUid}`]: deleteField(),
+        lastEvictedUid: staleUid,
+        updatedAt: serverTimestamp(),
+      });
+      tx.delete(partRef);
+    });
+  } catch (_) {
+    // best effort
+  }
+}
+
+function prepareVoiceEngine(uid) {
+  if (state.voiceEngine) {
+    state.voiceEngine.shutdown();
+  }
+  return new WebRtcVoiceEngine({
+    myUid: uid,
+    turnConfig: state.turnConfig,
+    audioContainer: $("remote-audio-container"),
+    onSendSignal: (toUid, kind, payload) => {
+      if (!state.roomCode || !state.user) return;
+      sendSignal(state.roomCode, toUid, kind, payload);
+    },
+    onDiagnosticsChange: () => {
+      if (!$("modal-diag").classList.contains("hidden")) {
+        renderDiagnostics();
+      }
+    },
+    onAutoplayBlocked: (blocked) => {
+      $("room-audio-unlock-banner").classList.toggle("hidden", !blocked);
+    },
+  });
+}
+
+function enterRoomScreen(roomCode, engine) {
+  state.roomCode = roomCode;
+  state.voiceEngine = engine;
+  state.handledSignalIds.clear();
+  state.participants = [];
+  state.messages = [];
+  state.isLeaving = false;
+  state.signalingStatus = "connecting";
+  state.lastError = null;
+
+  $("room-title").textContent = `Комната ${roomCode}`;
+  setBanner("room-error-banner", "");
+  $("room-mic-banner").classList.toggle("hidden", engine.hasMicPermission);
+  $("room-audio-unlock-banner").classList.add("hidden");
+  updateMicControlsUI();
+  setActiveTab("participants");
+
+  // Update URL query param for easy copying/refreshing
+  const url = new URL(window.location.href);
+  url.searchParams.set("room", roomCode);
+  window.history.replaceState({}, "", url.toString());
+
+  showScreen("room");
+  startRoomListeners(roomCode);
+  startHeartbeatAndSpeakingLoops(roomCode);
+}
+
+function startRoomListeners(roomCode) {
+  const uid = state.user.uid;
+  const roomRef = doc(state.db, "rooms", roomCode);
+
+  state.unsubscribers.push(
+    onSnapshot(
+      roomRef,
+      (snap) => {
+        if (!snap.exists()) {
+          showClosedModal("Комната была удалена.");
+          return;
+        }
+        const room = snap.data();
+        state.room = room;
+        if (room.status !== "active") {
+          showClosedModal("Комната была закрыта.");
+          return;
+        }
+        state.signalingStatus = "connected";
+        state.lastError = null;
+        setBanner("room-error-banner", "");
+        updateRoomStatusUI();
+      },
+      (err) => {
+        state.signalingStatus = "error";
+        state.lastError = mapFirestoreError(err);
+        setBanner("room-error-banner", state.lastError);
+        updateRoomStatusUI();
+      }
+    )
+  );
+
+  state.unsubscribers.push(
+    onSnapshot(
+      collection(state.db, "rooms", roomCode, "participants"),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        list.sort((a, b) => {
+          if (Boolean(a.host) !== Boolean(b.host)) return a.host ? -1 : 1;
+          return (a.joinedAt?.toMillis?.() || 0) - (b.joinedAt?.toMillis?.() || 0);
+        });
+        state.participants = list;
+        const peerUids = list.map((p) => p.userId).filter((u) => u && u !== uid);
+        state.voiceEngine?.syncPeers(peerUids);
+        $("room-count-pill").textContent = `${list.length}/${MAX_ROOM_PARTICIPANTS}`;
+        renderParticipants();
+      },
+      (err) => {
+        console.warn("Participants listener error:", err);
+      }
+    )
+  );
+
+  state.unsubscribers.push(
+    onSnapshot(
+      query(
+        collection(state.db, "rooms", roomCode, "messages"),
+        orderBy("createdAt", "asc"),
+        limitToLast(200)
+      ),
+      (snap) => {
+        state.messages = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        renderMessages();
+      },
+      (err) => {
+        console.warn("Messages listener error:", err);
+      }
+    )
+  );
+
+  state.unsubscribers.push(
+    onSnapshot(
+      query(
+        collection(state.db, "rooms", roomCode, "signals"),
+        where("toUid", "==", uid)
+      ),
+      (snap) => {
+        snap.docs.forEach((docSnap) => {
+          if (state.handledSignalIds.has(docSnap.id)) return;
+          state.handledSignalIds.add(docSnap.id);
+          const signal = docSnap.data();
+          state.voiceEngine?.handleIncomingSignal(signal);
+          deleteDoc(docSnap.ref).catch(() => {});
+        });
+      },
+      (err) => {
+        console.warn("Signals listener error:", err);
+        state.signalingStatus = "error";
+        updateRoomStatusUI();
+      }
+    )
+  );
+}
+
+function startHeartbeatAndSpeakingLoops(roomCode) {
+  clearInterval(state.heartbeatTimer);
+  state.heartbeatTimer = setInterval(() => {
+    if (!state.user || !state.roomCode || state.roomCode !== roomCode) return;
+    const uid = state.user.uid;
+    const batch = writeBatch(state.db);
+    batch.update(doc(state.db, "rooms", roomCode), {
+      [`memberHeartbeats.${uid}`]: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(state.db, "rooms", roomCode, "participants", uid), {
+      lastSeenAt: serverTimestamp(),
+    });
+    batch.commit().catch(() => {});
+  }, HEARTBEAT_INTERVAL_MS);
+
+  clearInterval(state.speakingTimer);
+  state.speakingTimer = setInterval(() => {
+    if (!state.voiceEngine) return;
+    const map = state.voiceEngine.pollSpeakingLevels();
+    const next = new Set();
+    for (const [uid, isSpk] of map.entries()) {
+      if (isSpk) next.add(uid);
+    }
+    state.speakingUids = next;
+    // Toggle speaking rings in-place without rebuilding range sliders
+    document.querySelectorAll("[data-participant-card]").forEach((card) => {
+      const uid = card.dataset.participantCard;
+      const speaking = next.has(uid);
+      card.classList.toggle("speaking", speaking);
+      const av = card.querySelector(".avatar");
+      if (av) av.classList.toggle("speaking", speaking);
+    });
+  }, 280);
+}
+
+function sendSignal(roomCode, toUid, kind, extra = {}) {
+  const uid = state.user?.uid;
+  if (!uid || !toUid || toUid === uid) return;
+  const payload = {
+    fromUid: uid,
+    toUid,
+    kind,
+    createdAt: serverTimestamp(),
+  };
+  if (typeof extra.sdp === "string" && extra.sdp.length <= 20_000) payload.sdp = extra.sdp;
+  if (typeof extra.candidate === "string" && extra.candidate.length <= 2_048) payload.candidate = extra.candidate;
+  if (typeof extra.sdpMid === "string" && extra.sdpMid.length <= 64) payload.sdpMid = extra.sdpMid;
+  if (typeof extra.sdpMLineIndex === "number" && extra.sdpMLineIndex >= 0 && extra.sdpMLineIndex <= 32) {
+    payload.sdpMLineIndex = Math.trunc(extra.sdpMLineIndex);
+  }
+  setDoc(doc(collection(state.db, "rooms", roomCode, "signals")), payload).catch(() => {});
+}
+
+function sendSystemMessage(roomCode, uid, senderName, text) {
+  setDoc(doc(collection(state.db, "rooms", roomCode, "messages")), {
+    senderId: uid,
+    senderName: sanitizeNickname(senderName) || "Система",
+    text: String(text || "").slice(0, 500),
+    kind: "system",
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
+async function sendChatMessage(event) {
+  event.preventDefault();
+  if (!state.roomCode || !state.user) return;
+  const input = $("input-chat");
+  const text = input.value.trim().slice(0, 500);
+  if (!text) return;
+  const btn = $("btn-send-chat");
+  btn.disabled = true;
+  try {
+    await setDoc(doc(collection(state.db, "rooms", state.roomCode, "messages")), {
+      senderId: state.user.uid,
+      senderName: state.profile.nickname || "Участник",
+      text,
+      kind: "chat",
+      createdAt: serverTimestamp(),
+    });
+    input.value = "";
+  } catch (err) {
+    setBanner("room-error-banner", "Не удалось отправить сообщение.");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function updateAudioStateInFirestore() {
+  if (!state.roomCode || !state.user || !state.voiceEngine) return;
+  const muted = state.voiceEngine.isMuted;
+  const audioState = !state.voiceEngine.hasMicPermission
+    ? "mic_denied"
+    : muted
+      ? "muted"
+      : "connected";
+  try {
+    await updateDoc(doc(state.db, "rooms", state.roomCode, "participants", state.user.uid), {
+      muted,
+      audioState,
+      lastSeenAt: serverTimestamp(),
+    });
+  } catch (_) {
+    // ignore transient update errors
+  }
+}
+
+function updateMicControlsUI() {
+  const engine = state.voiceEngine;
+  const muted = !engine || engine.isMuted;
+  const micBtn = $("btn-toggle-mic");
+  micBtn.classList.toggle("muted", muted);
+  $("icon-mic-on").classList.toggle("hidden", muted);
+  $("icon-mic-off").classList.toggle("hidden", !muted);
+  $("label-mic-btn").textContent = !engine?.hasMicPermission
+    ? "Нет микр."
+    : muted
+      ? "Включить"
+      : "Выключить";
+  updateRoomStatusUI();
+}
+
+function updateRoomStatusUI() {
+  const engine = state.voiceEngine;
+  let text = "Подключение аудио…";
+  if (state.signalingStatus === "error") {
+    text = "Потеря связи с сервером";
+  } else if (!engine?.hasMicPermission) {
+    text = "Без микрофона (режим слушателя)";
+  } else if (engine.isMuted) {
+    text = "Подключено · Микрофон выключен";
+  } else {
+    text = "Подключено · Микрофон активен";
+  }
+  $("room-status-text").textContent = text;
+}
+
+function renderParticipants() {
+  const list = $("participants-list");
+  list.replaceChildren();
+  const myUid = state.user?.uid;
+
+  for (const p of state.participants) {
+    const isSelf = p.userId === myUid;
+    const isSpeaking = state.speakingUids.has(p.userId);
+    const card = document.createElement("div");
+    card.className = `participant-card${isSpeaking ? " speaking" : ""}`;
+    card.dataset.participantCard = p.userId;
+
+    const top = document.createElement("div");
+    top.className = "participant-top";
+    top.appendChild(buildAvatarElement(p.displayName, p.avatarColorIndex, p.avatarBase64, "avatar-md", isSpeaking));
+
+    const info = document.createElement("div");
+    info.className = "participant-info";
+
+    const nameRow = document.createElement("div");
+    nameRow.className = "participant-name-row";
+    const nameEl = document.createElement("span");
+    nameEl.className = "participant-name";
+    nameEl.textContent = `${p.displayName || "Участник"}${isSelf ? " (вы)" : ""}`;
+    nameRow.appendChild(nameEl);
+
+    if (p.host) {
+      const hostPill = document.createElement("span");
+      hostPill.className = "pill pill-violet";
+      hostPill.textContent = "Создатель";
+      nameRow.appendChild(hostPill);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "participant-meta";
+    const badge = peerBadge(p, isSelf);
+    const statusPill = document.createElement("span");
+    statusPill.className = `pill ${badge.cls}`;
+    statusPill.textContent = badge.label;
+    meta.appendChild(statusPill);
+
+    info.appendChild(nameRow);
+    info.appendChild(meta);
+    top.appendChild(info);
+    card.appendChild(top);
+
+    if (!isSelf) {
+      const volRow = document.createElement("div");
+      volRow.className = "volume-row";
+      const lbl = document.createElement("span");
+      lbl.textContent = "Громкость";
+      const currentVol = state.voiceEngine ? state.voiceEngine.getParticipantVolume(p.userId) : 1;
+      const pct = document.createElement("span");
+      pct.className = "mono";
+      pct.textContent = `${Math.round(currentVol * 100)}%`;
+
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "0";
+      slider.max = "100";
+      slider.value = String(Math.round(currentVol * 100));
+      slider.setAttribute("aria-label", `Громкость ${p.displayName || "участника"}`);
+      slider.addEventListener("input", () => {
+        const val = Number(slider.value) / 100;
+        pct.textContent = `${slider.value}%`;
+        state.voiceEngine?.setParticipantVolume(p.userId, val);
+      });
+
+      volRow.appendChild(lbl);
+      volRow.appendChild(slider);
+      volRow.appendChild(pct);
+      card.appendChild(volRow);
+    }
+
+    list.appendChild(card);
+  }
+}
+
+function renderMessages() {
+  const list = $("messages-list");
+  list.replaceChildren();
+  const myUid = state.user?.uid;
+
+  if (!state.messages.length) {
+    const empty = document.createElement("div");
+    empty.className = "msg-empty";
+    const title = document.createElement("strong");
+    title.textContent = "Сообщений пока нет";
+    const sub = document.createElement("span");
+    sub.className = "hint-text";
+    sub.textContent = "Напишите привет друзьям или отправьте ссылку-приглашение.";
+    empty.appendChild(title);
+    empty.appendChild(sub);
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const msg of state.messages) {
+    if (msg.kind === "system") {
+      const el = document.createElement("div");
+      el.className = "msg-system";
+      el.textContent = msg.text || "";
+      list.appendChild(el);
+      continue;
+    }
+
+    const mine = msg.senderId === myUid;
+    const bubble = document.createElement("div");
+    bubble.className = `msg-bubble${mine ? " mine" : ""}`;
+    if (!mine) {
+      const sender = document.createElement("div");
+      sender.className = "msg-sender";
+      sender.textContent = msg.senderName || "Участник";
+      bubble.appendChild(sender);
+    }
+    const text = document.createElement("div");
+    text.className = "msg-text";
+    text.textContent = msg.text || "";
+    bubble.appendChild(text);
+    list.appendChild(bubble);
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+function renderDiagnostics() {
+  const box = $("diag-content");
+  box.replaceChildren();
+  const rtc = state.voiceEngine
+    ? state.voiceEngine.getDiagnostics()
+    : { micPermissionGranted: false, turnConfigured: Boolean(state.turnConfig.url), peers: [] };
+
+  const addRow = (label, value) => {
+    const row = document.createElement("div");
+    row.className = "diag-row";
+    const l = document.createElement("span");
+    l.className = "diag-label";
+    l.textContent = label;
+    const v = document.createElement("span");
+    v.className = "diag-val";
+    v.textContent = value;
+    row.appendChild(l);
+    row.appendChild(v);
+    box.appendChild(row);
+  };
+
+  addRow("Платформа", "Веб-приложение (PWA · WebRTC Mesh)");
+  addRow("Комната", state.roomCode || "Не выбрана");
+  addRow("Сигналинг (Firestore)", state.signalingStatus === "connected" ? "Подключено" : state.signalingStatus === "error" ? "Ошибка связи" : "Ожидание комнаты");
+  addRow("Разрешение микрофона", rtc.micPermissionGranted ? "Разрешено" : "Запрещено");
+  addRow(
+    "STUN / TURN",
+    rtc.turnConfigured
+      ? "TURN настроен (надёжный обход строгих NAT и VPN)"
+      : "Только STUN (TURN не задан — возможны сбои в строгих мобильных сетях/VPN)"
+  );
+
+  if (!rtc.peers.length) {
+    addRow("Активные WebRTC-соединения", "Пока нет других подключённых участников.");
+  } else {
+    rtc.peers.forEach((peer) => {
+      addRow(
+        `Участник ${peer.peerUid.slice(0, 8)}…`,
+        `ICE: ${localizeRtcState(peer.iceState)} · Соединение: ${localizeRtcState(peer.connectionState)} · Звук: ${peer.hasRemoteAudioTrack ? "да" : "нет"}`
+      );
+    });
+  }
+
+  if (state.lastError) {
+    addRow("Последняя ошибка", state.lastError);
+  }
+}
+
+function getInviteLink() {
+  const url = new URL(window.location.href);
+  url.search = state.roomCode ? `?room=${encodeURIComponent(state.roomCode)}` : "";
+  url.hash = "";
+  return url.toString();
+}
+
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg);
+  } catch (_) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    try {
+      document.execCommand("copy");
+      showToast(successMsg);
+    } catch (_) {
+      showToast("Не удалось скопировать");
+    }
+    area.remove();
+  }
+}
+
+async function shareInvite() {
+  if (!state.roomCode) return;
+  const link = getInviteLink();
+  const text = `Присоединяйся к голосовой комнате Voice Room! Код: ${state.roomCode}\n${link}`;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "Voice Room", text, url: link });
+      return;
+    } catch (_) {
+      // user cancelled or unsupported
+    }
+  }
+  await copyText(text, "Ссылка и код скопированы");
+}
+
+function setActiveTab(tab) {
+  const isPart = tab === "participants";
+  $("tab-participants").classList.toggle("active", isPart);
+  $("tab-participants").setAttribute("aria-selected", String(isPart));
+  $("tab-chat").classList.toggle("active", !isPart);
+  $("tab-chat").setAttribute("aria-selected", String(!isPart));
+  $("panel-participants").classList.toggle("active", isPart);
+  $("panel-chat").classList.toggle("active", !isPart);
+}
+
+function setBusy(busy) {
+  state.isBusy = busy;
+  $("btn-create-room").disabled = busy;
+  $("btn-join-room").disabled = busy;
+}
+
+function showClosedModal(reason) {
+  $("modal-closed-body").textContent = reason;
+  $("modal-closed").classList.remove("hidden");
+}
+
+function cleanupRoomLocalOnly() {
+  state.unsubscribers.forEach((u) => {
+    try { u(); } catch (_) {}
+  });
+  state.unsubscribers = [];
+  clearInterval(state.heartbeatTimer);
+  clearInterval(state.speakingTimer);
+  state.heartbeatTimer = null;
+  state.speakingTimer = null;
+  state.speakingUids.clear();
+  state.handledSignalIds.clear();
+  if (state.voiceEngine) {
+    state.voiceEngine.shutdown();
+    state.voiceEngine = null;
+  }
+  state.roomCode = null;
+  state.room = null;
+  state.participants = [];
+  state.messages = [];
+  state.signalingStatus = "idle";
+  const url = new URL(window.location.href);
+  url.searchParams.delete("room");
+  window.history.replaceState({}, "", url.toString());
+}
+
+async function leaveRoomCleanly() {
+  if (!state.roomCode || state.isLeaving) return;
+  state.isLeaving = true;
+  const roomCode = state.roomCode;
+  const uid = state.user?.uid;
+  const peerUids = state.participants.map((p) => p.userId).filter((u) => u && u !== uid);
+  const displayName = state.profile.nickname || "Участник";
+
+  cleanupRoomLocalOnly();
+  $("modal-leave").classList.add("hidden");
+  $("modal-closed").classList.add("hidden");
+  showScreen("home");
+
+  if (!uid) {
+    state.isLeaving = false;
+    return;
+  }
+
+  // Best-effort bye signals + system message + atomic removal from memberUids
+  try {
+    peerUids.forEach((peerUid) => sendSignal(roomCode, peerUid, "bye"));
+    await setDoc(doc(collection(state.db, "rooms", roomCode, "messages")), {
+      senderId: uid,
+      senderName: displayName,
+      text: `${displayName} вышел из комнаты.`,
+      kind: "system",
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+
+    const roomRef = doc(state.db, "rooms", roomCode);
+    const partRef = doc(state.db, "rooms", roomCode, "participants", uid);
+    await runTransaction(state.db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) return;
+      const members = Array.isArray(snap.data().memberUids) ? snap.data().memberUids : [];
+      const updated = members.filter((u) => u !== uid);
+      tx.update(roomRef, {
+        memberUids: updated,
+        participantCount: updated.length,
+        [`memberHeartbeats.${uid}`]: deleteField(),
+        status: updated.length === 0 ? "closed" : snap.data().status || "active",
+        updatedAt: serverTimestamp(),
+      });
+      tx.delete(partRef);
+    });
+  } catch (_) {
+    // ignore leave races
+  } finally {
+    state.isLeaving = false;
+  }
+}
+
+function wireEvents() {
+  $("btn-google-signin").addEventListener("click", handleSignIn);
+  $("btn-sign-out").addEventListener("click", handleSignOut);
+
+  $("btn-pick-avatar").addEventListener("click", () => $("avatar-file-input").click());
+  $("avatar-file-input").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    handleAvatarFile(file);
+  });
+  $("btn-remove-avatar").addEventListener("click", () => {
+    state.profile.avatarBase64 = null;
+    saveLocalProfile(state.profile);
+    renderProfileUI();
+    showToast("Аватар удалён");
+  });
+
+  $("input-nickname").addEventListener("input", (e) => {
+    state.profile.nickname = sanitizeNickname(e.target.value);
+    saveLocalProfile(state.profile);
+    const av = $("profile-avatar-preview");
+    if (av && !state.profile.avatarBase64) {
+      av.replaceWith(
+        Object.assign(
+          buildAvatarElement(state.profile.nickname || "?", state.profile.avatarColorIndex, null, "avatar-lg"),
+          { id: "profile-avatar-preview" }
+        )
+      );
+    }
+  });
+
+  $("input-room-code").addEventListener("input", (e) => {
+    e.target.value = normalizeRoomCode(e.target.value);
+  });
+  $("input-room-code").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") joinRoom();
+  });
+
+  $("btn-create-room").addEventListener("click", createRoom);
+  $("btn-join-room").addEventListener("click", joinRoom);
+
+  $("btn-home-diag").addEventListener("click", () => {
+    renderDiagnostics();
+    $("modal-diag").classList.remove("hidden");
+  });
+  $("btn-room-diag").addEventListener("click", () => {
+    renderDiagnostics();
+    $("modal-diag").classList.remove("hidden");
+  });
+  $("btn-close-diag").addEventListener("click", () => $("modal-diag").classList.add("hidden"));
+
+  $("btn-copy-code").addEventListener("click", () => {
+    if (state.roomCode) copyText(state.roomCode, `Код комнаты скопирован: ${state.roomCode}`);
+  });
+  $("btn-copy-link-dock").addEventListener("click", () => {
+    if (state.roomCode) copyText(getInviteLink(), "Ссылка на комнату скопирована");
+  });
+  $("btn-share-invite").addEventListener("click", shareInvite);
+
+  $("tab-participants").addEventListener("click", () => setActiveTab("participants"));
+  $("tab-chat").addEventListener("click", () => setActiveTab("chat"));
+  $("chat-form").addEventListener("submit", sendChatMessage);
+
+  $("btn-toggle-mic").addEventListener("click", async () => {
+    if (!state.voiceEngine) return;
+    state.voiceEngine.unlockAudio();
+    if (!state.voiceEngine.hasMicPermission) {
+      const ok = await state.voiceEngine.tryAcquireMic();
+      $("room-mic-banner").classList.toggle("hidden", ok);
+      if (ok) state.voiceEngine.setMuted(false);
+    } else {
+      state.voiceEngine.setMuted(!state.voiceEngine.isMuted);
+    }
+    updateMicControlsUI();
+    updateAudioStateInFirestore();
+  });
+
+  $("btn-retry-mic").addEventListener("click", async () => {
+    if (!state.voiceEngine) return;
+    state.voiceEngine.unlockAudio();
+    const ok = await state.voiceEngine.tryAcquireMic();
+    $("room-mic-banner").classList.toggle("hidden", ok);
+    if (ok) state.voiceEngine.setMuted(false);
+    updateMicControlsUI();
+    updateAudioStateInFirestore();
+  });
+
+  $("btn-unlock-audio").addEventListener("click", () => {
+    state.voiceEngine?.unlockAudio();
+  });
+
+  $("btn-leave-room").addEventListener("click", () => $("modal-leave").classList.remove("hidden"));
+  $("btn-cancel-leave").addEventListener("click", () => $("modal-leave").classList.add("hidden"));
+  $("btn-confirm-leave").addEventListener("click", leaveRoomCleanly);
+  $("btn-closed-ok").addEventListener("click", () => {
+    $("modal-closed").classList.add("hidden");
+    cleanupRoomLocalOnly();
+    showScreen("home");
+  });
+
+  // Unlock Safari audio on any first tap while in room
+  document.addEventListener(
+    "touchend",
+    () => {
+      if (state.roomCode && state.voiceEngine) {
+        state.voiceEngine.unlockAudio();
+      }
+    },
+    { passive: true }
+  );
+
+  window.addEventListener("pagehide", () => {
+    if (state.roomCode && state.user) {
+      state.voiceEngine?.shutdown();
+    }
+  });
+}
+
+init();

@@ -1,0 +1,20 @@
+{
+  "name": "Voice Room",
+  "short_name": "Voice Room",
+  "description": "Приватные голосовые комнаты до 10 участников — совместимы с Android, iPhone и ПК.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B1020",
+  "theme_color": "#0B1020",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

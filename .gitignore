@@ -13,3 +13,5 @@
 firestore-debug.log
 firebase-debug.log
 node_modules/
+web/config.js
+_site/
