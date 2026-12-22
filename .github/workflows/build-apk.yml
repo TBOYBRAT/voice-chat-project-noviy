@@ -72,6 +72,16 @@ jobs:
             fi
           fi
 
+          FINGERPRINTS="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true)"
+          echo "=== Keystore Fingerprints (for Firebase Console) ==="
+          echo "$FINGERPRINTS"
+          {
+            echo "### Android Keystore Fingerprints (for Firebase Console)"
+            echo '```'
+            echo "$FINGERPRINTS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Accept Android SDK licenses and install SDK 36
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
