@@ -353,20 +353,31 @@ async function handleSignIn() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
 
+  const authDomain = state.auth?.config?.authDomain || "";
+  const isSameOriginAuth =
+    Boolean(authDomain) && window.location.hostname.toLowerCase() === authDomain.toLowerCase();
+
   try {
     await signInWithPopup(state.auth, provider);
   } catch (err) {
     const code = err?.code || "";
-    if (
-      code === "auth/popup-blocked" ||
-      code === "auth/operation-not-supported-in-this-environment" ||
-      code === "auth/popup-closed-by-user"
+    if (code === "auth/popup-closed-by-user") {
+      // User dismissed popup — no error banner needed
+    } else if (
+      (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") &&
+      isSameOriginAuth
     ) {
-      if (code !== "auth/popup-closed-by-user") {
-        await signInWithRedirect(state.auth, provider).catch((redirErr) => {
-          setBanner("auth-error", redirErr.message || "Не удалось открыть вход через Google.");
-        });
-      }
+      await signInWithRedirect(state.auth, provider).catch((redirErr) => {
+        setBanner("auth-error", redirErr.message || "Не удалось открыть вход через Google.");
+      });
+    } else if (
+      code === "auth/popup-blocked" ||
+      code === "auth/operation-not-supported-in-this-environment"
+    ) {
+      setBanner(
+        "auth-error",
+        "Safari заблокировал окно входа Google. Откройте сайт прямо в Safari (не внутри WhatsApp), временно выключите «Настройки → Safari → Блокировка всплывающих окон» и нажмите кнопку снова."
+      );
     } else if (code === "auth/unauthorized-domain") {
       setBanner(
         "auth-error",
