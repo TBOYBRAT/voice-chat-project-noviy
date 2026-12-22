@@ -225,7 +225,8 @@ service cloud.firestore {
 
       // --- PARTICIPANTS SUBCOLLECTION ---
       match /participants/{participantId} {
-        allow get, list: if isSignedIn() && isRoomMember(roomId);
+        allow get: if isSignedIn() && (participantId == request.auth.uid || isRoomMember(roomId));
+        allow list: if isSignedIn() && isRoomMember(roomId);
 
         allow create: if isSignedIn() &&
                          isValidId(participantId) &&

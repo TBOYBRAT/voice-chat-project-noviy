@@ -108,6 +108,7 @@ test("Non-member cannot list all rooms or read private room chat/participants", 
   const bobDb = testEnv.authenticatedContext(BOB).firestore();
   await assertFails(bobDb.collection("rooms").get());
   await assertFails(bobDb.collection("rooms").doc(ROOM).collection("participants").get());
+  await assertFails(bobDb.collection("rooms").doc(ROOM).collection("participants").doc(ALICE).get());
   await assertFails(bobDb.collection("rooms").doc(ROOM).collection("messages").get());
   await assertSucceeds(bobDb.collection("rooms").doc(ROOM).get()); // knows exact code
 });
@@ -118,16 +119,23 @@ test("Valid join adds user atomically; 11th participant is rejected", async () =
   });
 
   const bobDb = testEnv.authenticatedContext(BOB).firestore();
-  const batch = bobDb.batch();
   const roomRef = bobDb.collection("rooms").doc(ROOM);
-  batch.update(roomRef, {
-    memberUids: [ALICE, BOB],
-    participantCount: 2,
-    [`memberHeartbeats.${BOB}`]: nowMinus(1000),
-    updatedAt: nowMinus(1000),
-  });
-  batch.set(roomRef.collection("participants").doc(BOB), participantPayload(BOB, "Bob", false));
-  await assertSucceeds(batch.commit());
+  const bobPartRef = roomRef.collection("participants").doc(BOB);
+  await assertSucceeds(
+    bobDb.runTransaction(async (tx) => {
+      await tx.get(roomRef);
+      const existingPart = await tx.get(bobPartRef);
+      tx.update(roomRef, {
+        memberUids: [ALICE, BOB],
+        participantCount: 2,
+        [`memberHeartbeats.${BOB}`]: nowMinus(1000),
+        updatedAt: nowMinus(1000),
+      });
+      if (!existingPart.exists) {
+        tx.set(bobPartRef, participantPayload(BOB, "Bob", false));
+      }
+    })
+  );
 
   // Now fill room to 10 members
   const tenMembers = Array.from({ length: 10 }, (_, i) => `user_${i}`);
