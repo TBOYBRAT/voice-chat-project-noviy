@@ -35,7 +35,6 @@ import {
 import { WebRtcVoiceEngine } from "./webrtc.js";
 import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js";
 import { RoomGamesController } from "./games.js";
-import { RoomInteractiveController } from "./interactive.js";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -44,14 +43,14 @@ const ROOM_TTL_HOURS = 12;
 const PROFILE_STORAGE_KEY = "voice_room_web_profile_v1";
 
 const AVATAR_PALETTE = [
-  "#E11D48",
-  "#BE123C",
-  "#D97706",
-  "#10B981",
-  "#F43F5E",
-  "#9F1239",
-  "#EA580C",
-  "#881337",
+  "#4F9DA6",
+  "#43B89C",
+  "#5A8DEE",
+  "#C47B9B",
+  "#D9A441",
+  "#7C83D8",
+  "#54A8B8",
+  "#8C7AE6",
 ];
 
 // DOM helpers
@@ -298,7 +297,6 @@ const state = {
   speakingUids: new Set(),
   voiceEngine: null,
   games: null,
-  interactive: null,
   signalingStatus: "idle",
   lastError: null,
   voiceEffect: "normal",
@@ -464,18 +462,6 @@ function init() {
       const dot = $("games-active-dot");
       if (btn) btn.classList.toggle("active", Boolean(activeId));
       if (dot) dot.classList.toggle("hidden", !activeId);
-    },
-  });
-
-  state.interactive = new RoomInteractiveController({
-    db: state.db,
-    getUser: () => state.user,
-    getProfile: () => state.profile,
-    showToast,
-    onSendSystemMessage: (text) => {
-      if (state.roomCode && state.user) {
-        sendSystemMessage(state.roomCode, state.user.uid, state.profile.nickname || "Таймер", text);
-      }
     },
   });
 
@@ -942,7 +928,6 @@ function enterRoomScreen(roomCode, engine) {
   showScreen("room");
   startRoomListeners(roomCode);
   state.games?.attach(roomCode);
-  state.interactive?.attach(roomCode);
   startHeartbeatAndSpeakingLoops(roomCode);
 }
 
@@ -1474,7 +1459,6 @@ function cleanupRoomLocalOnly() {
     state.voiceEngine = null;
   }
   state.games?.detach();
-  state.interactive?.detach();
   state.roomCode = null;
   state.room = null;
   state.participants = [];
@@ -1592,7 +1576,6 @@ function wireEvents() {
   $("btn-copy-link").addEventListener("click", copyInviteLink);
   $("btn-voice-fx").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
-    state.interactive?.unlockAudio();
     renderVoiceEffectsGrid();
     $("modal-voice-fx").classList.remove("hidden");
   });
@@ -1610,7 +1593,6 @@ function wireEvents() {
 
   $("btn-games").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
-    state.interactive?.unlockAudio();
     state.games?.openModal();
   });
   $("btn-close-games").addEventListener("click", () => state.games?.closeModal());
@@ -1620,24 +1602,6 @@ function wireEvents() {
   });
   $("btn-games-mic").addEventListener("click", () => $("btn-toggle-mic").click());
 
-  $("btn-vibe").addEventListener("click", () => {
-    state.voiceEngine?.unlockAudio();
-    state.interactive?.unlockAudio();
-    state.interactive?.openModal();
-  });
-  $("btn-close-vibe").addEventListener("click", () => state.interactive?.closeModal());
-  $("modal-vibe").addEventListener("click", (e) => {
-    if (e.target === $("modal-vibe")) state.interactive?.closeModal();
-  });
-  document.querySelectorAll("[data-vibe-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.interactive?.setTab(btn.dataset.vibeTab);
-    });
-  });
-  $("live-timer-pill").addEventListener("click", () => {
-    state.interactive?.openModal("timer");
-  });
-
   $("tab-participants").addEventListener("click", () => setActiveTab("participants"));
   $("tab-chat").addEventListener("click", () => setActiveTab("chat"));
   $("chat-form").addEventListener("submit", sendChatMessage);
@@ -1645,7 +1609,6 @@ function wireEvents() {
   $("btn-toggle-mic").addEventListener("click", async () => {
     if (!state.voiceEngine) return;
     state.voiceEngine.unlockAudio();
-    state.interactive?.unlockAudio();
     if (!state.voiceEngine.hasMicPermission) {
       const ok = await state.voiceEngine.tryAcquireMic();
       $("room-mic-banner").classList.toggle("hidden", ok);
@@ -1660,7 +1623,6 @@ function wireEvents() {
   $("btn-retry-mic").addEventListener("click", async () => {
     if (!state.voiceEngine) return;
     state.voiceEngine.unlockAudio();
-    state.interactive?.unlockAudio();
     const ok = await state.voiceEngine.tryAcquireMic();
     $("room-mic-banner").classList.toggle("hidden", ok);
     if (ok) state.voiceEngine.setMuted(false);
@@ -1670,7 +1632,6 @@ function wireEvents() {
 
   $("btn-unlock-audio").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
-    state.interactive?.unlockAudio();
   });
 
   $("btn-leave-room").addEventListener("click", () => $("modal-leave").classList.remove("hidden"));
@@ -1686,9 +1647,8 @@ function wireEvents() {
   document.addEventListener(
     "touchend",
     () => {
-      if (state.roomCode) {
-        state.voiceEngine?.unlockAudio();
-        state.interactive?.unlockAudio();
+      if (state.roomCode && state.voiceEngine) {
+        state.voiceEngine.unlockAudio();
       }
     },
     { passive: true }
