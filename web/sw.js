@@ -1,4 +1,4 @@
-const CACHE_NAME = "voice-room-web-v6";
+const CACHE_NAME = "voice-room-web-v7";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,8 @@ const SHELL_ASSETS = [
   "./voice-effects.js",
   "./games.js",
   "./games-data.js",
+  "./sound-engine.js",
+  "./interactive.js",
   "./icon.svg",
   "./assets/img_welcome_hero.jpg",
   "./assets/img_empty_chat.jpg",

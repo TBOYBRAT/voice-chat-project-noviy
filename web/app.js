@@ -35,6 +35,7 @@ import {
 import { WebRtcVoiceEngine } from "./webrtc.js";
 import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js";
 import { RoomGamesController } from "./games.js";
+import { RoomInteractiveController } from "./interactive.js";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -43,14 +44,14 @@ const ROOM_TTL_HOURS = 12;
 const PROFILE_STORAGE_KEY = "voice_room_web_profile_v1";
 
 const AVATAR_PALETTE = [
-  "#6E5CE6",
-  "#2EB897",
-  "#4A90E2",
-  "#E06D9E",
-  "#E69D45",
-  "#8E63CE",
-  "#38B2AC",
-  "#5E7CE2",
+  "#E11D48",
+  "#BE123C",
+  "#D97706",
+  "#10B981",
+  "#F43F5E",
+  "#9F1239",
+  "#EA580C",
+  "#881337",
 ];
 
 // DOM helpers
@@ -297,6 +298,7 @@ const state = {
   speakingUids: new Set(),
   voiceEngine: null,
   games: null,
+  interactive: null,
   signalingStatus: "idle",
   lastError: null,
   voiceEffect: "normal",
@@ -462,6 +464,18 @@ function init() {
       const dot = $("games-active-dot");
       if (btn) btn.classList.toggle("active", Boolean(activeId));
       if (dot) dot.classList.toggle("hidden", !activeId);
+    },
+  });
+
+  state.interactive = new RoomInteractiveController({
+    db: state.db,
+    getUser: () => state.user,
+    getProfile: () => state.profile,
+    showToast,
+    onSendSystemMessage: (text) => {
+      if (state.roomCode && state.user) {
+        sendSystemMessage(state.roomCode, state.user.uid, state.profile.nickname || "Таймер", text);
+      }
     },
   });
 
@@ -893,11 +907,6 @@ function prepareVoiceEngine(uid) {
       if (!state.roomCode || !state.user) return;
       sendSignal(state.roomCode, toUid, kind, payload);
     },
-    onDiagnosticsChange: () => {
-      if (!$("modal-diag").classList.contains("hidden")) {
-        renderDiagnostics();
-      }
-    },
     onAutoplayBlocked: (blocked) => {
       $("room-audio-unlock-banner").classList.toggle("hidden", !blocked);
     },
@@ -933,6 +942,7 @@ function enterRoomScreen(roomCode, engine) {
   showScreen("room");
   startRoomListeners(roomCode);
   state.games?.attach(roomCode);
+  state.interactive?.attach(roomCode);
   startHeartbeatAndSpeakingLoops(roomCode);
 }
 
@@ -1396,55 +1406,6 @@ function renderMessages() {
   list.scrollTop = list.scrollHeight;
 }
 
-function renderDiagnostics() {
-  const box = $("diag-content");
-  box.replaceChildren();
-  const rtc = state.voiceEngine
-    ? state.voiceEngine.getDiagnostics()
-    : { micPermissionGranted: false, turnConfigured: Boolean(state.turnConfig.url), peers: [] };
-
-  const addRow = (label, value) => {
-    const row = document.createElement("div");
-    row.className = "diag-row";
-    const l = document.createElement("span");
-    l.className = "diag-label";
-    l.textContent = label;
-    const v = document.createElement("span");
-    v.className = "diag-val";
-    v.textContent = value;
-    row.appendChild(l);
-    row.appendChild(v);
-    box.appendChild(row);
-  };
-
-  addRow("Платформа", "Веб-приложение (PWA · WebRTC Mesh)");
-  addRow("Комната", state.roomCode || "Не выбрана");
-  addRow("Сигналинг (Firestore)", state.signalingStatus === "connected" ? "Подключено" : state.signalingStatus === "error" ? "Ошибка связи" : "Ожидание комнаты");
-  addRow("Разрешение микрофона", rtc.micPermissionGranted ? "Разрешено" : "Запрещено");
-  addRow("Эффект голоса", getVoiceEffectMeta(rtc.voiceEffect || state.voiceEffect).name);
-  addRow(
-    "STUN / TURN",
-    rtc.turnConfigured
-      ? "TURN настроен (надёжный обход строгих NAT и VPN)"
-      : "Только STUN (TURN не задан — возможны сбои в строгих мобильных сетях/VPN)"
-  );
-
-  if (!rtc.peers.length) {
-    addRow("Активные WebRTC-соединения", "Пока нет других подключённых участников.");
-  } else {
-    rtc.peers.forEach((peer) => {
-      addRow(
-        `Участник ${peer.peerUid.slice(0, 8)}…`,
-        `ICE: ${localizeRtcState(peer.iceState)} · Соединение: ${localizeRtcState(peer.connectionState)} · Звук: ${peer.hasRemoteAudioTrack ? "да" : "нет"}`
-      );
-    });
-  }
-
-  if (state.lastError) {
-    addRow("Последняя ошибка", state.lastError);
-  }
-}
-
 function getInviteLink() {
   const url = new URL(window.location.href);
   url.search = state.roomCode ? `?room=${encodeURIComponent(state.roomCode)}` : "";
@@ -1513,6 +1474,7 @@ function cleanupRoomLocalOnly() {
     state.voiceEngine = null;
   }
   state.games?.detach();
+  state.interactive?.detach();
   state.roomCode = null;
   state.room = null;
   state.participants = [];
@@ -1624,22 +1586,13 @@ function wireEvents() {
   $("btn-create-room").addEventListener("click", createRoom);
   $("btn-join-room").addEventListener("click", joinRoom);
 
-  $("btn-home-diag").addEventListener("click", () => {
-    renderDiagnostics();
-    $("modal-diag").classList.remove("hidden");
-  });
-  $("btn-room-diag").addEventListener("click", () => {
-    renderDiagnostics();
-    $("modal-diag").classList.remove("hidden");
-  });
-  $("btn-close-diag").addEventListener("click", () => $("modal-diag").classList.add("hidden"));
-
   $("btn-copy-code").addEventListener("click", () => {
     if (state.roomCode) copyText(state.roomCode, `Код комнаты скопирован: ${state.roomCode}`);
   });
   $("btn-copy-link").addEventListener("click", copyInviteLink);
   $("btn-voice-fx").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
+    state.interactive?.unlockAudio();
     renderVoiceEffectsGrid();
     $("modal-voice-fx").classList.remove("hidden");
   });
@@ -1657,6 +1610,7 @@ function wireEvents() {
 
   $("btn-games").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
+    state.interactive?.unlockAudio();
     state.games?.openModal();
   });
   $("btn-close-games").addEventListener("click", () => state.games?.closeModal());
@@ -1666,6 +1620,24 @@ function wireEvents() {
   });
   $("btn-games-mic").addEventListener("click", () => $("btn-toggle-mic").click());
 
+  $("btn-vibe").addEventListener("click", () => {
+    state.voiceEngine?.unlockAudio();
+    state.interactive?.unlockAudio();
+    state.interactive?.openModal();
+  });
+  $("btn-close-vibe").addEventListener("click", () => state.interactive?.closeModal());
+  $("modal-vibe").addEventListener("click", (e) => {
+    if (e.target === $("modal-vibe")) state.interactive?.closeModal();
+  });
+  document.querySelectorAll("[data-vibe-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.interactive?.setTab(btn.dataset.vibeTab);
+    });
+  });
+  $("live-timer-pill").addEventListener("click", () => {
+    state.interactive?.openModal("timer");
+  });
+
   $("tab-participants").addEventListener("click", () => setActiveTab("participants"));
   $("tab-chat").addEventListener("click", () => setActiveTab("chat"));
   $("chat-form").addEventListener("submit", sendChatMessage);
@@ -1673,6 +1645,7 @@ function wireEvents() {
   $("btn-toggle-mic").addEventListener("click", async () => {
     if (!state.voiceEngine) return;
     state.voiceEngine.unlockAudio();
+    state.interactive?.unlockAudio();
     if (!state.voiceEngine.hasMicPermission) {
       const ok = await state.voiceEngine.tryAcquireMic();
       $("room-mic-banner").classList.toggle("hidden", ok);
@@ -1687,6 +1660,7 @@ function wireEvents() {
   $("btn-retry-mic").addEventListener("click", async () => {
     if (!state.voiceEngine) return;
     state.voiceEngine.unlockAudio();
+    state.interactive?.unlockAudio();
     const ok = await state.voiceEngine.tryAcquireMic();
     $("room-mic-banner").classList.toggle("hidden", ok);
     if (ok) state.voiceEngine.setMuted(false);
@@ -1696,6 +1670,7 @@ function wireEvents() {
 
   $("btn-unlock-audio").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
+    state.interactive?.unlockAudio();
   });
 
   $("btn-leave-room").addEventListener("click", () => $("modal-leave").classList.remove("hidden"));
@@ -1711,8 +1686,9 @@ function wireEvents() {
   document.addEventListener(
     "touchend",
     () => {
-      if (state.roomCode && state.voiceEngine) {
-        state.voiceEngine.unlockAudio();
+      if (state.roomCode) {
+        state.voiceEngine?.unlockAudio();
+        state.interactive?.unlockAudio();
       }
     },
     { passive: true }

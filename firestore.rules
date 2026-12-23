@@ -313,16 +313,40 @@ service cloud.firestore {
                          (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
       }
 
-      // --- MINI-GAMES SHARED STATE ---
+      // --- MINI-GAMES & ROOM INTERACTIVE SHARED STATE ---
       match /game_state/{gameId} {
         allow get, list: if isSignedIn() && isRoomMember(roomId);
 
         allow create, update: if isSignedIn() &&
                                  isRoomMember(roomId) &&
                                  isRoomActive(roomId) &&
-                                 gameId in ['hub', 'alias', 'draw', 'rps', 'wyr', 'wheel'] &&
+                                 gameId in ['hub', 'alias', 'draw', 'rps', 'wyr', 'wheel', 'atmosphere', 'timer'] &&
                                  incoming().keys().size() <= 30 &&
                                  (!('updatedAt' in incoming()) || isValidTimestamp(incoming().updatedAt));
+
+        allow delete: if isSignedIn() && isRoomMember(roomId);
+      }
+
+      // --- LIVE EVENTS (EPHEMERAL REACTIONS & SOUNDBOARD) ---
+      match /live_events/{eventId} {
+        allow get, list: if isSignedIn() && isRoomMember(roomId);
+
+        allow create: if isSignedIn() &&
+                         isRoomMember(roomId) &&
+                         isRoomActive(roomId) &&
+                         isValidId(eventId) &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().senderName is string &&
+                         incoming().senderName.size() >= 1 &&
+                         incoming().senderName.size() <= 24 &&
+                         incoming().kind in ['reaction', 'sound'] &&
+                         incoming().payload is string &&
+                         incoming().payload.size() >= 1 &&
+                         incoming().payload.size() <= 32 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         incoming().keys().hasOnly(['senderUid', 'senderName', 'kind', 'payload', 'clientTs', 'createdAt']);
+
+        allow update: if false;
 
         allow delete: if isSignedIn() && isRoomMember(roomId);
       }

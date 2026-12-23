@@ -209,12 +209,12 @@ export const DRAW_COLORS = [
 ];
 
 export const WHEEL_COLORS = [
-  "#8C7DFF",
-  "#2EB897",
+  "#E11D48",
   "#F59E0B",
-  "#EC4899",
-  "#4A90E2",
-  "#E06D9E",
-  "#57D6A0",
-  "#6656E8",
+  "#BE123C",
+  "#FB7185",
+  "#9F1239",
+  "#34D399",
+  "#F43F5E",
+  "#EA580C",
 ];

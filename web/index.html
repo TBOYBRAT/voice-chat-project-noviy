@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
-  <meta name="theme-color" content="#0B1020" />
+  <meta name="theme-color" content="#09090B" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Voice Room" />
@@ -14,10 +14,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=6" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
+  <div id="reactions-layer" class="reactions-layer" aria-hidden="true"></div>
   <div id="remote-audio-container" class="sr-only" aria-hidden="true"></div>
 
   <!-- Toast -->
@@ -129,11 +130,6 @@
           </div>
         </div>
         <div class="header-actions">
-          <button id="btn-home-diag" class="icon-btn" type="button" title="Диагностика связи" aria-label="Диагностика связи">
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M2 12h4l3-8 4 16 3-8h6"/>
-            </svg>
-          </button>
           <button id="btn-sign-out" class="icon-btn" type="button" title="Выйти из аккаунта" aria-label="Выйти из аккаунта">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -221,9 +217,16 @@
             <span id="room-fx-pill" class="pill pill-mint hidden">Обычный</span>
           </div>
           <h1 id="room-title" class="title-lg mono ellipsis">Комната ------</h1>
-          <div class="status-pill" id="room-status-pill">
-            <span class="status-dot dot-amber" id="room-status-dot" aria-hidden="true"></span>
-            <span id="room-status-text">Подключение аудио…</span>
+          <div class="room-status-row">
+            <div class="status-pill" id="room-status-pill">
+              <span class="status-dot dot-amber" id="room-status-dot" aria-hidden="true"></span>
+              <span id="room-status-text">Подключение аудио…</span>
+            </div>
+            <button id="live-timer-pill" class="live-timer-pill hidden" type="button" aria-label="Открыть таймер комнаты">
+              <span class="timer-pulse-dot" aria-hidden="true"></span>
+              <span id="live-timer-label" class="live-timer-label">Таймер</span>
+              <span id="live-timer-text" class="mono live-timer-digits">01:00</span>
+            </button>
           </div>
         </div>
         <!-- Strictly 2 invite actions: Copy Code & Copy Link -->
@@ -298,7 +301,10 @@
         </div>
       </div>
 
-      <!-- Floating Circular Control Dock (matching Android CallControlDock) -->
+      <!-- Quick Reactions Strip -->
+      <div id="reactions-bar" class="reactions-bar" aria-label="Быстрые реакции"></div>
+
+      <!-- Floating Circular Control Dock (5 spacious buttons for modern phones) -->
       <footer class="room-dock" aria-label="Управление звонком">
         <div class="dock-item">
           <button id="btn-toggle-mic" class="dock-circle dock-mic" type="button" aria-label="Переключить микрофон">
@@ -347,12 +353,15 @@
         </div>
 
         <div class="dock-item">
-          <button id="btn-room-diag" class="dock-circle" type="button" aria-label="Диагностика связи">
+          <button id="btn-vibe" class="dock-circle dock-vibe" type="button" aria-label="Пульт: звуки, фон и таймер">
+            <span id="vibe-active-dot" class="dock-live-dot hidden" aria-hidden="true"></span>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M2 12h4l3-8 4 16 3-8h6"/>
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
             </svg>
           </button>
-          <span class="dock-label">Связь</span>
+          <span class="dock-label">Пульт</span>
         </div>
 
         <div class="dock-item">
@@ -391,19 +400,27 @@
     </div>
   </div>
 
-  <!-- Diagnostics Modal -->
-  <div id="modal-diag" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-diag-title">
+  <!-- Vibe Modal (Soundboard · Atmosphere · Shared Timer) -->
+  <div id="modal-vibe" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="vibe-modal-title">
     <div class="modal-card modal-card-lg">
       <div class="modal-header">
-        <h2 id="modal-diag-title" class="title-lg">Диагностика связи</h2>
-        <button id="btn-close-diag" class="icon-btn" type="button" aria-label="Закрыть">
+        <div>
+          <h2 id="vibe-modal-title" class="title-lg">Пульт комнаты</h2>
+          <p class="subtitle-sm">Звуки, фоновая атмосфера и общий таймер</p>
+        </div>
+        <button id="btn-close-vibe" class="icon-btn" type="button" aria-label="Закрыть">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="18" y1="6" x2="6" y2="18"/>
             <line x1="6" y1="6" x2="18" y2="18"/>
           </svg>
         </button>
       </div>
-      <div id="diag-content" class="diag-list"></div>
+      <div class="segmented vibe-segmented" role="tablist" aria-label="Разделы пульта">
+        <button class="seg-btn active" type="button" role="tab" aria-selected="true" data-vibe-tab="soundboard">Звуки</button>
+        <button class="seg-btn" type="button" role="tab" aria-selected="false" data-vibe-tab="atmosphere">Фон</button>
+        <button class="seg-btn" type="button" role="tab" aria-selected="false" data-vibe-tab="timer">Таймер</button>
+      </div>
+      <div id="vibe-body" class="vibe-body"></div>
     </div>
   </div>
 
@@ -477,6 +494,6 @@
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=6"></script>
+  <script type="module" src="./app.js?v=7"></script>
 </body>
 </html>

@@ -1896,7 +1896,7 @@ export class RoomGamesController {
     if (!items.length) {
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fillStyle = "#1E2842";
+      ctx.fillStyle = "#1E171B";
       ctx.fill();
       return;
     }
@@ -1916,7 +1916,7 @@ export class RoomGamesController {
       ctx.fillStyle = WHEEL_COLORS[i % WHEEL_COLORS.length];
       ctx.fill();
       ctx.lineWidth = 2;
-      ctx.strokeStyle = "#0B1020";
+      ctx.strokeStyle = "#09090B";
       ctx.stroke();
 
       // Label text
@@ -1924,7 +1924,7 @@ export class RoomGamesController {
       ctx.rotate(start + slice / 2);
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      ctx.fillStyle = "#0B1020";
+      ctx.fillStyle = "#09090B";
       const fontSize = items.length > 10 ? 11 : items.length > 6 ? 12 : 13;
       ctx.font = `700 ${fontSize}px Manrope, Inter, sans-serif`;
       const text = label.length > 16 ? `${label.slice(0, 15)}…` : label;
@@ -1936,16 +1936,16 @@ export class RoomGamesController {
     ctx.beginPath();
     ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.lineWidth = 4;
-    ctx.strokeStyle = "#2A3550";
+    ctx.strokeStyle = "#4A1E2B";
     ctx.stroke();
 
     // Center hub
     ctx.beginPath();
     ctx.arc(0, 0, 22, 0, Math.PI * 2);
-    ctx.fillStyle = "#0B1020";
+    ctx.fillStyle = "#09090B";
     ctx.fill();
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "#F4F6FF";
+    ctx.strokeStyle = "#FDA4AF";
     ctx.stroke();
     ctx.restore();
   }
