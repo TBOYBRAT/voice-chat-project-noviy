@@ -34,6 +34,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { WebRtcVoiceEngine } from "./webrtc.js";
 import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js";
+import { RoomGamesController } from "./games.js";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -295,6 +296,7 @@ const state = {
   speakingTimer: null,
   speakingUids: new Set(),
   voiceEngine: null,
+  games: null,
   signalingStatus: "idle",
   lastError: null,
   voiceEffect: "normal",
@@ -429,6 +431,25 @@ function init() {
   const inApp = isLikelyInAppBrowser();
   $("in-app-browser-banner").classList.toggle("hidden", !inApp);
   $("btn-copy-site-link").classList.toggle("hidden", !(inApp || (!sameOriginNow && isIosDevice())));
+
+  state.games = new RoomGamesController({
+    db: state.db,
+    getUser: () => state.user,
+    getProfile: () => state.profile,
+    getParticipants: () => state.participants,
+    showToast,
+    onSendSystemMessage: (text) => {
+      if (state.roomCode && state.user) {
+        sendSystemMessage(state.roomCode, state.user.uid, state.profile.nickname || "Игры", text);
+      }
+    },
+    onActiveChange: (activeId) => {
+      const btn = $("btn-games");
+      const dot = $("games-active-dot");
+      if (btn) btn.classList.toggle("active", Boolean(activeId));
+      if (dot) dot.classList.toggle("hidden", !activeId);
+    },
+  });
 
   renderVoiceEffectsGrid();
   wireEvents();
@@ -897,6 +918,7 @@ function enterRoomScreen(roomCode, engine) {
 
   showScreen("room");
   startRoomListeners(roomCode);
+  state.games?.attach(roomCode);
   startHeartbeatAndSpeakingLoops(roomCode);
 }
 
@@ -948,6 +970,7 @@ function startRoomListeners(roomCode) {
         const tabLabel = $("tab-participants-label");
         if (tabLabel) tabLabel.textContent = `Участники (${Math.max(1, list.length)})`;
         renderParticipants();
+        state.games?.onParticipantsChanged();
       },
       (err) => {
         console.warn("Participants listener error:", err);
@@ -1115,6 +1138,10 @@ function updateMicControlsUI() {
     : muted
       ? "Включить"
       : "Выключить";
+  const gMicBtn = $("btn-games-mic");
+  if (gMicBtn) gMicBtn.classList.toggle("muted", muted);
+  $("games-mic-on")?.classList.toggle("hidden", muted);
+  $("games-mic-off")?.classList.toggle("hidden", !muted);
   updateRoomStatusUI();
 }
 
@@ -1471,6 +1498,7 @@ function cleanupRoomLocalOnly() {
     state.voiceEngine.shutdown();
     state.voiceEngine = null;
   }
+  state.games?.detach();
   state.roomCode = null;
   state.room = null;
   state.participants = [];
@@ -1612,6 +1640,17 @@ function wireEvents() {
       showToast("Разрешите микрофон, чтобы услышать свой голос");
     }
   });
+
+  $("btn-games").addEventListener("click", () => {
+    state.voiceEngine?.unlockAudio();
+    state.games?.openModal();
+  });
+  $("btn-close-games").addEventListener("click", () => state.games?.closeModal());
+  $("btn-games-back").addEventListener("click", () => state.games?.setView("hub"));
+  $("modal-games").addEventListener("click", (e) => {
+    if (e.target === $("modal-games")) state.games?.closeModal();
+  });
+  $("btn-games-mic").addEventListener("click", () => $("btn-toggle-mic").click());
 
   $("tab-participants").addEventListener("click", () => setActiveTab("participants"));
   $("tab-chat").addEventListener("click", () => setActiveTab("chat"));

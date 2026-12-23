@@ -312,6 +312,89 @@ service cloud.firestore {
                          isValidId(signalId) &&
                          (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
       }
+
+      // --- MINI-GAMES SHARED STATE ---
+      match /game_state/{gameId} {
+        allow get, list: if isSignedIn() && isRoomMember(roomId);
+
+        allow create, update: if isSignedIn() &&
+                                 isRoomMember(roomId) &&
+                                 isRoomActive(roomId) &&
+                                 gameId in ['hub', 'alias', 'draw', 'rps', 'wyr', 'wheel'] &&
+                                 incoming().keys().size() <= 30 &&
+                                 (!('updatedAt' in incoming()) || isValidTimestamp(incoming().updatedAt));
+
+        allow delete: if isSignedIn() && isRoomMember(roomId);
+      }
+
+      // --- ALIAS SECRET WORD (readable/writable only by the current explainer) ---
+      match /game_secrets/{secretUid} {
+        allow get: if isSignedIn() &&
+                      isRoomMember(roomId) &&
+                      secretUid == request.auth.uid;
+
+        allow create, update: if isSignedIn() &&
+                                 isRoomMember(roomId) &&
+                                 isRoomActive(roomId) &&
+                                 secretUid == request.auth.uid &&
+                                 incoming().keys().size() <= 10 &&
+                                 (!('word' in incoming()) || (incoming().word is string && incoming().word.size() <= 64));
+
+        allow delete: if isSignedIn() &&
+                         isRoomMember(roomId) &&
+                         secretUid == request.auth.uid;
+      }
+
+      // --- ROCK-PAPER-SCISSORS HIDDEN PICKS (hidden until reveal phase) ---
+      match /rps_picks/{pickUid} {
+        allow get: if isSignedIn() &&
+                      isRoomMember(roomId) &&
+                      (
+                        pickUid == request.auth.uid ||
+                        (
+                          exists(/databases/$(database)/documents/rooms/$(roomId)/game_state/rps) &&
+                          get(/databases/$(database)/documents/rooms/$(roomId)/game_state/rps).data.phase == 'reveal'
+                        )
+                      );
+
+        allow list: if false;
+
+        allow create, update: if isSignedIn() &&
+                                 isRoomMember(roomId) &&
+                                 isRoomActive(roomId) &&
+                                 pickUid == request.auth.uid &&
+                                 incoming().uid == request.auth.uid &&
+                                 incoming().choice in ['rock', 'paper', 'scissors'] &&
+                                 incoming().roundId is int &&
+                                 incoming().keys().hasAll(['uid', 'choice', 'roundId']) &&
+                                 incoming().keys().hasOnly(['uid', 'name', 'choice', 'roundId', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isRoomMember(roomId) &&
+                         (pickUid == request.auth.uid || isRoomHost(roomId));
+      }
+
+      // --- COLLABORATIVE DRAWING STROKES ---
+      match /draw_strokes/{strokeId} {
+        allow get, list: if isSignedIn() && isRoomMember(roomId);
+
+        allow create: if isSignedIn() &&
+                         isRoomMember(roomId) &&
+                         isRoomActive(roomId) &&
+                         isValidId(strokeId) &&
+                         incoming().uid == request.auth.uid &&
+                         incoming().tool in ['pen', 'eraser'] &&
+                         incoming().color is string && incoming().color.size() <= 16 &&
+                         incoming().width is number && incoming().width >= 1 && incoming().width <= 48 &&
+                         incoming().epoch is int &&
+                         incoming().points is list && incoming().points.size() >= 2 && incoming().points.size() <= 800 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         incoming().keys().hasOnly(['uid', 'name', 'tool', 'color', 'width', 'epoch', 'points', 'createdAt']);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isRoomMember(roomId);
+      }
     }
   }
 }
