@@ -18,7 +18,7 @@
 ## Публикация (Firebase Hosting)
 Актуальная публикация выполняется автоматически через GitHub Actions (`.github/workflows/deploy-firebase-hosting.yml`) при изменениях в `web/` или `firebase.json`.
 
-- **Основной адрес:** `https://gen-lang-client-0528445471.web.app`
+- **Основной адрес:** `https://gen-lang-client-0528445471.firebaseapp.com`
 - **Необходимые секреты GitHub Actions:**
   - `FIREBASE_SERVICE_ACCOUNT` — сервисный аккаунт для деплоя в Firebase Hosting.
   - `FIREBASE_WEB_CONFIG_JSON` — JSON-конфигурация веб-приложения Firebase.

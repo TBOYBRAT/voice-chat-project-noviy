@@ -379,10 +379,21 @@ function getEffectIconSvg(iconKey) {
   return svg;
 }
 
-// Register PWA service worker
+// Register PWA service worker (force update check so mobile browsers pick up new releases promptly)
 if ("serviceWorker" in navigator) {
+  let swReloading = false;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController && !swReloading && !state.roomCode) {
+      swReloading = true;
+      window.location.reload();
+    }
+  });
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker
+      .register("./sw.js", { updateViaCache: "none" })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   });
 }
 
@@ -408,18 +419,21 @@ function init() {
 
   state.turnConfig = cfg.turn || {};
 
-  // Automatically align authDomain when served from Firebase Hosting (*.web.app / *.firebaseapp.com)
-  // so Firebase Auth stays 100% same-origin on iOS Safari (prevents "missing initial state").
+  // Firebase automatically registers https://<projectId>.firebaseapp.com/__/auth/handler
+  // in Google OAuth 2.0 (NOT .web.app). Redirect .web.app visitors to .firebaseapp.com so the
+  // site stays BOTH 100% same-origin (fixes iOS Safari "missing initial state") AND uses the
+  // valid pre-registered OAuth redirect URI (fixes Google "400: redirect_uri_mismatch").
   const currentHost = window.location.hostname.toLowerCase();
   const projectId = String(cfg.firebase.projectId || "").toLowerCase();
-  const isFirebaseHostingHost =
-    Boolean(projectId) &&
-    (currentHost === `${projectId}.firebaseapp.com` || currentHost === `${projectId}.web.app`);
-  const effectiveFirebaseConfig = isFirebaseHostingHost
-    ? { ...cfg.firebase, authDomain: currentHost }
-    : cfg.firebase;
+  const defaultAuthDomain = String(cfg.firebase.authDomain || `${projectId}.firebaseapp.com`).toLowerCase();
+  if (projectId && currentHost === `${projectId}.web.app` && defaultAuthDomain === `${projectId}.firebaseapp.com`) {
+    const targetUrl = new URL(window.location.href);
+    targetUrl.hostname = defaultAuthDomain;
+    window.location.replace(targetUrl.toString());
+    return;
+  }
 
-  state.app = initializeApp(effectiveFirebaseConfig);
+  state.app = initializeApp(cfg.firebase);
   state.auth = initializeAuth(state.app, {
     persistence: [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence],
     popupRedirectResolver: browserPopupRedirectResolver,
