@@ -23,7 +23,7 @@
   <!-- Toast -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <!-- Loading / Config Missing -->
+  <!-- Loading -->
   <main id="screen-loading" class="screen screen-center">
     <div class="card card-narrow center-col">
       <img src="./icon.svg" alt="Voice Room" class="logo-lg" />
@@ -32,19 +32,20 @@
     </div>
   </main>
 
+  <!-- Config Missing -->
   <main id="screen-config-error" class="screen screen-center hidden">
     <div class="card card-narrow">
       <div class="brand-row">
         <img src="./icon.svg" alt="Voice Room" class="logo-md" />
         <div>
-          <h1 class="title-lg">Voice Room Web</h1>
+          <h1 class="title-lg">Voice Room</h1>
           <p class="subtitle-sm">Требуется разовая настройка Firebase</p>
         </div>
       </div>
       <p class="body-text">
         Конфигурация веб-приложения Firebase ещё не подключена. Добавьте секрет
         <code class="mono">FIREBASE_WEB_CONFIG_JSON</code> в настройках репозитория GitHub
-        (Settings → Secrets and variables → Actions) и перезапустите публикацию GitHub Pages.
+        (Settings → Secrets and variables → Actions) и перезапустите публикацию.
       </p>
       <p class="hint-text">
         Для локального запуска скопируйте <code class="mono">config.example.js</code> в
@@ -53,56 +54,70 @@
     </div>
   </main>
 
-  <!-- Auth Screen -->
+  <!-- Auth Screen (matching Android AuthScreen.kt) -->
   <main id="screen-auth" class="screen screen-center hidden">
-    <div class="card card-narrow auth-card">
-      <div class="auth-hero">
-        <img src="./icon.svg" alt="Voice Room" class="logo-xl" />
-        <p class="eyebrow">IPHONE · ANDROID · ПК</p>
-        <h1 class="title-xl">Собирайтесь и общайтесь</h1>
-        <p class="body-text center-text">
-          Войдите через Google, чтобы создавать приватные голосовые комнаты до 10 участников и общаться прямо в браузере.
-        </p>
+    <div class="auth-wrap">
+      <div class="brand-row auth-brand">
+        <img src="./icon.svg" alt="Voice Room" class="logo-md" />
+        <div class="brand-text">
+          <h1 class="title-lg ellipsis">Voice Room</h1>
+          <p class="subtitle-sm ellipsis">Приватные голосовые комнаты для друзей</p>
+        </div>
       </div>
 
-      <div id="in-app-browser-banner" class="banner banner-warn hidden" role="status">
-        <span>
-          Похоже, ссылка открыта внутри мессенджера (например, WhatsApp). Встроенный браузер блокирует вход Google — скопируйте ссылку и откройте её в <strong>Safari</strong> или <strong>Chrome</strong>.
-        </span>
-      </div>
+      <section class="auth-card">
+        <div class="auth-hero-banner" aria-hidden="true">
+          <img src="./assets/img_welcome_hero.jpg" alt="" />
+          <div class="auth-hero-scrim"></div>
+        </div>
 
-      <div id="auth-error" class="banner banner-error hidden" role="alert"></div>
+        <div class="auth-body">
+          <h2 class="title-xl">Собирайтесь и общайтесь</h2>
+          <p class="body-text">
+            Войдите через Google, чтобы создавать приватные голосовые комнаты до 10 участников и общаться в реальном времени.
+          </p>
 
-      <div id="gsi-button-slot" class="gsi-slot hidden"></div>
+          <div id="in-app-browser-banner" class="banner banner-warn hidden" role="status">
+            <span>
+              Ссылка открыта внутри мессенджера. Скопируйте её и откройте в <strong>Safari</strong> или <strong>Chrome</strong> для входа через Google.
+            </span>
+          </div>
 
-      <button id="btn-google-signin" class="btn btn-primary btn-lg btn-full" type="button">
-        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-          <path fill="currentColor" d="M21.8 10.2h-9.6v3.9h5.5c-.2 1.3-1 2.5-2.1 3.2v2.6h3.4c2-1.8 3.2-4.6 3.2-7.8 0-.7-.1-1.3-.4-1.9z"/>
-          <path fill="currentColor" d="M12.2 22c2.9 0 5.3-1 7.1-2.6l-3.4-2.6c-1 .7-2.2 1.1-3.7 1.1-2.8 0-5.2-1.9-6.1-4.5H2.6v2.7C4.4 19.6 8 22 12.2 22z"/>
-          <path fill="currentColor" d="M6.1 13.4c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.3H2.6C1.9 7.8 1.5 9.4 1.5 11.2s.4 3.4 1.1 4.9l3.5-2.7z"/>
-          <path fill="currentColor" d="M12.2 4.5c1.6 0 3 .5 4.1 1.6l3-3C17.5 1.4 15.1.4 12.2.4 8 .4 4.4 2.8 2.6 6.3l3.5 2.7c.9-2.6 3.3-4.5 6.1-4.5z"/>
-        </svg>
-        <span id="auth-btn-label">Войти через Google</span>
-      </button>
+          <div id="auth-error" class="banner banner-error hidden" role="alert"></div>
 
-      <button id="btn-copy-site-link" class="btn btn-outline btn-sm btn-full hidden" type="button">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-        </svg>
-        <span>Скопировать ссылку для Safari</span>
-      </button>
+          <div id="gsi-button-slot" class="gsi-slot hidden"></div>
 
-      <p class="hint-text center-text">
-        Аккаунт используется только для защищённого входа в комнаты и сигналинга WebRTC.
-      </p>
-      <p class="hint-text center-text safari-tip">
-        Совет для iPhone: сначала войдите в <strong>Safari</strong> (не внутри WhatsApp). Потом можно нажать «Поделиться» → «На экран „Домой“».
-      </p>
+          <button id="btn-google-signin" class="btn btn-primary btn-lg btn-full" type="button">
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="currentColor" d="M21.8 10.2h-9.6v3.9h5.5c-.2 1.3-1 2.5-2.1 3.2v2.6h3.4c2-1.8 3.2-4.6 3.2-7.8 0-.7-.1-1.3-.4-1.9z"/>
+              <path fill="currentColor" d="M12.2 22c2.9 0 5.3-1 7.1-2.6l-3.4-2.6c-1 .7-2.2 1.1-3.7 1.1-2.8 0-5.2-1.9-6.1-4.5H2.6v2.7C4.4 19.6 8 22 12.2 22z"/>
+              <path fill="currentColor" d="M6.1 13.4c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.3H2.6C1.9 7.8 1.5 9.4 1.5 11.2s.4 3.4 1.1 4.9l3.5-2.7z"/>
+              <path fill="currentColor" d="M12.2 4.5c1.6 0 3 .5 4.1 1.6l3-3C17.5 1.4 15.1.4 12.2.4 8 .4 4.4 2.8 2.6 6.3l3.5 2.7c.9-2.6 3.3-4.5 6.1-4.5z"/>
+            </svg>
+            <span id="auth-btn-label">Войти через Google</span>
+          </button>
+
+          <button id="btn-copy-site-link" class="btn btn-outline btn-sm btn-full hidden" type="button">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span>Скопировать ссылку для Safari</span>
+          </button>
+
+          <div class="auth-lock-row">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
+            <span>Аккаунт используется только для безопасного доступа к комнатам и сигналингу WebRTC.</span>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
 
-  <!-- Home Screen -->
+  <!-- Home Screen (matching Android HomeScreen.kt) -->
   <main id="screen-home" class="screen hidden">
     <div class="container">
       <header class="app-header">
@@ -110,17 +125,17 @@
           <img src="./icon.svg" alt="Voice Room" class="logo-md" />
           <div class="brand-text">
             <h1 class="title-md ellipsis">Voice Room</h1>
-            <p class="subtitle-sm ellipsis">Приватные голосовые комнаты</p>
+            <p class="subtitle-sm ellipsis">Приватные голосовые комнаты для друзей</p>
           </div>
         </div>
         <div class="header-actions">
           <button id="btn-home-diag" class="icon-btn" type="button" title="Диагностика связи" aria-label="Диагностика связи">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M2 12h4l3-8 4 16 3-8h6"/>
             </svg>
           </button>
           <button id="btn-sign-out" class="icon-btn" type="button" title="Выйти из аккаунта" aria-label="Выйти из аккаунта">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
               <polyline points="16 17 21 12 16 7"/>
               <line x1="21" y1="12" x2="9" y2="12"/>
@@ -160,7 +175,7 @@
       <section class="card card-accent">
         <p class="eyebrow eyebrow-mint">ГОЛОСОВАЯ КОМНАТА</p>
         <h2 class="title-lg">Создать комнату</h2>
-        <p class="body-text">Сгенерируем короткий код и ссылку — подойдёт и для Android, и для iPhone.</p>
+        <p class="body-text">Сгенерируем короткий код и ссылку для приглашения друзей</p>
         <button id="btn-create-room" class="btn btn-primary btn-lg btn-full" type="button">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="10"/>
@@ -188,132 +203,153 @@
         </button>
       </section>
 
-      <p class="hint-text">
-        До 10 участников · Аудио передаётся напрямую через WebRTC прямо в браузере, со встроенными эффектами изменения голоса. В строгих мобильных сетях/VPN может понадобиться TURN-сервер.
+      <p class="hint-text home-footer-hint">
+        До 10 участников · Аудио передаётся напрямую через WebRTC с эффектами изменения голоса. В сложных сетях/VPN может понадобиться TURN-сервер.
       </p>
     </div>
   </main>
 
-  <!-- Room Screen -->
+  <!-- Room Screen (matching Android RoomScreen.kt + CallControlDock) -->
   <main id="screen-room" class="screen screen-room hidden">
     <div class="room-shell">
+      <!-- Top Curved Bar -->
       <header class="room-header">
         <div class="room-title-wrap">
-          <p class="eyebrow eyebrow-primary">АКТИВНАЯ КОМНАТА</p>
-          <div class="room-code-line">
-            <h1 id="room-title" class="title-md mono">Комната ------</h1>
+          <div class="room-eyebrow-row">
+            <p class="eyebrow eyebrow-primary">АКТИВНАЯ КОМНАТА</p>
             <span id="room-count-pill" class="pill pill-violet">0/10</span>
             <span id="room-fx-pill" class="pill pill-mint hidden">Обычный</span>
           </div>
-          <p id="room-status-text" class="subtitle-sm">Подключение аудио…</p>
+          <h1 id="room-title" class="title-lg mono ellipsis">Комната ------</h1>
+          <div class="status-pill" id="room-status-pill">
+            <span class="status-dot dot-amber" id="room-status-dot" aria-hidden="true"></span>
+            <span id="room-status-text">Подключение аудио…</span>
+          </div>
         </div>
-        <div class="header-actions">
-          <button id="btn-copy-code" class="icon-btn" type="button" title="Скопировать код" aria-label="Скопировать код">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <!-- Strictly 2 invite actions: Copy Code & Copy Link -->
+        <div class="header-actions room-copy-actions">
+          <button id="btn-copy-code" class="copy-action-btn" type="button" title="Скопировать код комнаты" aria-label="Скопировать код комнаты">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
             </svg>
+            <span>Код</span>
           </button>
-          <button id="btn-share-invite" class="icon-btn" type="button" title="Поделиться ссылкой" aria-label="Поделиться ссылкой">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="18" cy="5" r="3"/>
-              <circle cx="6" cy="12" r="3"/>
-              <circle cx="18" cy="19" r="3"/>
-              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>
-              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+          <button id="btn-copy-link" class="copy-action-btn" type="button" title="Скопировать ссылку на комнату" aria-label="Скопировать ссылку на комнату">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
             </svg>
-          </button>
-          <button id="btn-room-diag" class="icon-btn" type="button" title="Диагностика" aria-label="Диагностика">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M2 12h4l3-8 4 16 3-8h6"/>
-            </svg>
+            <span>Ссылка</span>
           </button>
         </div>
       </header>
 
-      <!-- Banners -->
-      <div id="room-error-banner" class="banner banner-error hidden" role="alert"></div>
-      <div id="room-mic-banner" class="banner banner-warn hidden">
-        <span>Доступ к микрофону запрещён — вы слышите других и можете писать в чат, но ваш голос не передаётся.</span>
-        <button id="btn-retry-mic" class="btn btn-sm btn-outline" type="button">Разрешить</button>
+      <div class="room-main">
+        <!-- Banners -->
+        <div id="room-error-banner" class="banner banner-error hidden" role="alert"></div>
+        <div id="room-mic-banner" class="banner banner-warn hidden">
+          <span>Доступ к микрофону запрещён — вы слышите других и можете писать в чат, но ваш голос не передаётся.</span>
+          <button id="btn-retry-mic" class="btn btn-sm btn-outline" type="button">Разрешить</button>
+        </div>
+        <div id="room-audio-unlock-banner" class="banner banner-mint hidden">
+          <span>Нажмите кнопку, чтобы разрешить воспроизведение голоса в браузере (ограничение Safari).</span>
+          <button id="btn-unlock-audio" class="btn btn-sm btn-primary" type="button">Включить звук</button>
+        </div>
+
+        <!-- Mobile Segmented Tabs -->
+        <div class="segmented" role="tablist" aria-label="Разделы комнаты">
+          <button id="tab-participants" class="seg-btn active" type="button" role="tab" aria-selected="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+            <span id="tab-participants-label">Участники</span>
+          </button>
+          <button id="tab-chat" class="seg-btn" type="button" role="tab" aria-selected="false">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span>Чат</span>
+          </button>
+        </div>
+
+        <!-- Elevated Panel Grid (side-by-side on desktop, tabbed on mobile) -->
+        <div class="room-content">
+          <section id="panel-participants" class="room-panel surface-panel active" aria-label="Участники">
+            <div id="participants-list" class="participants-list"></div>
+            <p class="hint-text mesh-hint">Индивидуальная громкость настраивается локально только на вашем устройстве.</p>
+          </section>
+
+          <section id="panel-chat" class="room-panel surface-panel chat-panel" aria-label="Чат">
+            <div id="messages-list" class="messages-list"></div>
+            <form id="chat-form" class="chat-composer">
+              <input id="input-chat" type="text" maxlength="500" placeholder="Написать сообщение…" autocomplete="off" />
+              <button id="btn-send-chat" class="circle-send-btn" type="submit" aria-label="Отправить сообщение">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="22" y1="2" x2="11" y2="13"/>
+                  <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                </svg>
+              </button>
+            </form>
+          </section>
+        </div>
       </div>
-      <div id="room-audio-unlock-banner" class="banner banner-mint hidden">
-        <span>Нажмите кнопку, чтобы разрешить воспроизведение голоса в браузере (ограничение Safari).</span>
-        <button id="btn-unlock-audio" class="btn btn-sm btn-primary" type="button">Включить звук</button>
-      </div>
 
-      <!-- Mobile Tabs -->
-      <div class="segmented" role="tablist" aria-label="Разделы комнаты">
-        <button id="tab-participants" class="seg-btn active" type="button" role="tab" aria-selected="true">Участники</button>
-        <button id="tab-chat" class="seg-btn" type="button" role="tab" aria-selected="false">Чат</button>
-      </div>
+      <!-- Floating Circular Control Dock (matching Android CallControlDock) -->
+      <footer class="room-dock" aria-label="Управление звонком">
+        <div class="dock-item">
+          <button id="btn-toggle-mic" class="dock-circle dock-mic" type="button" aria-label="Переключить микрофон">
+            <svg id="icon-mic-on" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+            </svg>
+            <svg id="icon-mic-off" class="hidden" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="1" y1="1" x2="23" y2="23"/>
+              <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/>
+              <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+            </svg>
+          </button>
+          <span id="label-mic-btn" class="dock-label">Выключить</span>
+        </div>
 
-      <!-- Content grid (stacked via tabs on mobile, side-by-side on desktop) -->
-      <div class="room-content">
-        <section id="panel-participants" class="room-panel active" aria-label="Участники">
-          <div id="participants-list" class="participants-list"></div>
-          <p class="hint-text mesh-hint">Индивидуальная громкость настраивается локально только на вашем устройстве.</p>
-        </section>
+        <div class="dock-item">
+          <button id="btn-voice-fx" class="dock-circle dock-fx" type="button" aria-label="Эффекты голоса">
+            <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v18"/>
+              <path d="M8 7v10"/>
+              <path d="M16 7v10"/>
+              <path d="M4 10v4"/>
+              <path d="M20 10v4"/>
+            </svg>
+          </button>
+          <span id="label-fx-btn" class="dock-label">Голос</span>
+        </div>
 
-        <section id="panel-chat" class="room-panel chat-panel" aria-label="Чат">
-          <div id="messages-list" class="messages-list"></div>
-          <form id="chat-form" class="chat-composer">
-            <input id="input-chat" type="text" maxlength="500" placeholder="Написать сообщение…" autocomplete="off" />
-            <button id="btn-send-chat" class="btn btn-primary btn-send" type="submit" aria-label="Отправить сообщение">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="22" y1="2" x2="11" y2="13"/>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-              </svg>
-            </button>
-          </form>
-        </section>
-      </div>
+        <div class="dock-item">
+          <button id="btn-room-diag" class="dock-circle" type="button" aria-label="Диагностика связи">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12h4l3-8 4 16 3-8h6"/>
+            </svg>
+          </button>
+          <span class="dock-label">Связь</span>
+        </div>
 
-      <!-- Bottom Dock -->
-      <footer class="room-dock">
-        <button id="btn-toggle-mic" class="dock-btn dock-btn-primary" type="button">
-          <svg id="icon-mic-on" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-            <line x1="12" y1="19" x2="12" y2="23"/>
-            <line x1="8" y1="23" x2="16" y2="23"/>
-          </svg>
-          <svg id="icon-mic-off" class="hidden" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="1" y1="1" x2="23" y2="23"/>
-            <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/>
-            <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/>
-            <line x1="12" y1="19" x2="12" y2="23"/>
-            <line x1="8" y1="23" x2="16" y2="23"/>
-          </svg>
-          <span id="label-mic-btn">Выключить</span>
-        </button>
-
-        <button id="btn-voice-fx" class="dock-btn dock-btn-fx" type="button" aria-label="Эффекты голоса">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v18"/>
-            <path d="M8 7v10"/>
-            <path d="M16 7v10"/>
-            <path d="M4 10v4"/>
-            <path d="M20 10v4"/>
-          </svg>
-          <span id="label-fx-btn">Голос</span>
-        </button>
-
-        <button id="btn-copy-link-dock" class="dock-btn" type="button">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-          </svg>
-          <span>Ссылка</span>
-        </button>
-
-        <button id="btn-leave-room" class="dock-btn dock-btn-danger" type="button">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
-            <line x1="23" y1="1" x2="1" y2="23"/>
-          </svg>
-          <span>Выйти</span>
-        </button>
+        <div class="dock-item">
+          <button id="btn-leave-room" class="dock-circle dock-danger" type="button" aria-label="Покинуть комнату">
+            <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
+              <line x1="23" y1="1" x2="1" y2="23"/>
+            </svg>
+          </button>
+          <span class="dock-label dock-label-danger">Выйти</span>
+        </div>
       </footer>
     </div>
   </main>
@@ -376,7 +412,7 @@
       <label class="fx-monitor-row">
         <div class="fx-monitor-copy">
           <strong>Слышать свой голос</strong>
-          <span class="hint-text">Для проверки эффекта (используйте наушники, чтобы не было эха)</span>
+          <span class="hint-text">Для проверки эффекта (лучше в наушниках, чтобы не было эха)</span>
         </div>
         <input id="toggle-voice-monitor" type="checkbox" class="fx-switch" />
       </label>

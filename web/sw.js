@@ -1,4 +1,4 @@
-const CACHE_NAME = "voice-room-web-v2";
+const CACHE_NAME = "voice-room-web-v3";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -7,6 +7,8 @@ const SHELL_ASSETS = [
   "./webrtc.js",
   "./voice-effects.js",
   "./icon.svg",
+  "./assets/img_welcome_hero.jpg",
+  "./assets/img_empty_chat.jpg",
   "./manifest.webmanifest",
 ];
 

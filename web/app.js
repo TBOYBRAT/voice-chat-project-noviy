@@ -188,12 +188,82 @@ function localizeRtcState(raw) {
 }
 
 function peerBadge(participant, isSelf) {
-  if (participant.audioState === "mic_denied") return { label: "Без микрофона", cls: "pill-amber" };
-  if (participant.audioState === "muted" || participant.muted) return { label: "Микрофон выкл.", cls: "pill-violet" };
-  if (participant.audioState === "connected") return { label: isSelf ? "В эфире" : "Подключён", cls: "pill-mint" };
-  if (participant.audioState === "reconnecting") return { label: "Переподключение…", cls: "pill-amber" };
-  if (participant.audioState === "failed") return { label: "Нет связи", cls: "pill-rose" };
-  return { label: "Соединение…", cls: "pill-violet" };
+  if (participant.audioState === "mic_denied") return { label: "Без микрофона", dot: "dot-amber", cls: "" };
+  if (participant.audioState === "muted" || participant.muted) return { label: "Микрофон выкл.", dot: "dot-muted", cls: "" };
+  if (participant.audioState === "connected") return { label: isSelf ? "В эфире" : "Подключён", dot: "dot-mint", cls: "mint" };
+  if (participant.audioState === "reconnecting") return { label: "Переподключение…", dot: "dot-amber", cls: "" };
+  if (participant.audioState === "failed") return { label: "Нет связи", dot: "dot-rose", cls: "" };
+  return { label: "Соединение…", dot: "dot-amber", cls: "" };
+}
+
+function makeMicSvg(muted) {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", "19");
+  svg.setAttribute("height", "19");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const addPath = (d) => {
+    const p = document.createElementNS(svgNS, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  };
+  const addLine = (x1, y1, x2, y2) => {
+    const l = document.createElementNS(svgNS, "line");
+    l.setAttribute("x1", String(x1));
+    l.setAttribute("y1", String(y1));
+    l.setAttribute("x2", String(x2));
+    l.setAttribute("y2", String(y2));
+    svg.appendChild(l);
+  };
+  if (muted) {
+    addLine(1, 1, 23, 23);
+    addPath("M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6");
+    addPath("M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23");
+    addLine(12, 19, 12, 23);
+    addLine(8, 23, 16, 23);
+  } else {
+    addPath("M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z");
+    addPath("M19 10v2a7 7 0 0 1-14 0v-2");
+    addLine(12, 19, 12, 23);
+    addLine(8, 23, 16, 23);
+  }
+  return svg;
+}
+
+function makeVolumeSvg() {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const poly = document.createElementNS(svgNS, "polygon");
+  poly.setAttribute("points", "11 5 6 9 2 9 2 15 6 15 11 19 11 5");
+  svg.appendChild(poly);
+  const p = document.createElementNS(svgNS, "path");
+  p.setAttribute("d", "M15.54 8.46a5 5 0 0 1 0 7.07");
+  svg.appendChild(p);
+  return svg;
+}
+
+function formatMessageTime(createdAt) {
+  try {
+    const date = createdAt?.toDate ? createdAt.toDate() : new Date();
+    return date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  } catch (_) {
+    return "";
+  }
 }
 
 function mapFirestoreError(err) {
@@ -875,6 +945,8 @@ function startRoomListeners(roomCode) {
         const peerUids = list.map((p) => p.userId).filter((u) => u && u !== uid);
         state.voiceEngine?.syncPeers(peerUids);
         $("room-count-pill").textContent = `${list.length}/${MAX_ROOM_PARTICIPANTS}`;
+        const tabLabel = $("tab-participants-label");
+        if (tabLabel) tabLabel.textContent = `Участники (${Math.max(1, list.length)})`;
         renderParticipants();
       },
       (err) => {
@@ -1049,16 +1121,32 @@ function updateMicControlsUI() {
 function updateRoomStatusUI() {
   const engine = state.voiceEngine;
   let text = "Подключение аудио…";
+  let dotCls = "dot-amber";
+  let pillMint = false;
+
   if (state.signalingStatus === "error") {
     text = "Потеря связи с сервером";
+    dotCls = "dot-rose";
   } else if (!engine?.hasMicPermission) {
     text = "Без микрофона (режим слушателя)";
+    dotCls = "dot-amber";
+  } else if (state.signalingStatus !== "connected") {
+    text = "Подключение аудио…";
+    dotCls = "dot-amber";
   } else if (engine.isMuted) {
     text = "Подключено · Микрофон выключен";
+    dotCls = "dot-muted";
   } else {
     text = "Подключено · Микрофон активен";
+    dotCls = "dot-mint";
+    pillMint = true;
   }
+
   $("room-status-text").textContent = text;
+  const dot = $("room-status-dot");
+  if (dot) dot.className = `status-dot ${dotCls}`;
+  const pill = $("room-status-pill");
+  if (pill) pill.classList.toggle("mint", pillMint);
 }
 
 function renderVoiceEffectsGrid() {
@@ -1154,27 +1242,36 @@ function renderParticipants() {
       nameRow.appendChild(hostPill);
     }
 
-    const meta = document.createElement("div");
-    meta.className = "participant-meta";
     const badge = peerBadge(p, isSelf);
-    const statusPill = document.createElement("span");
-    statusPill.className = `pill ${badge.cls}`;
-    statusPill.textContent = badge.label;
-    meta.appendChild(statusPill);
+    const statusPill = document.createElement("div");
+    statusPill.className = `status-pill${badge.cls ? ` ${badge.cls}` : ""}`;
+    const dot = document.createElement("span");
+    dot.className = `status-dot ${badge.dot}`;
+    dot.setAttribute("aria-hidden", "true");
+    const statusText = document.createElement("span");
+    statusText.textContent = badge.label;
+    statusPill.appendChild(dot);
+    statusPill.appendChild(statusText);
 
     info.appendChild(nameRow);
-    info.appendChild(meta);
+    info.appendChild(statusPill);
     top.appendChild(info);
+
+    const isPeerMuted = Boolean(p.muted || p.audioState === "mic_denied");
+    const micIndicator = document.createElement("span");
+    micIndicator.className = `participant-mic-icon ${isPeerMuted ? "off" : "on"}`;
+    micIndicator.appendChild(makeMicSvg(isPeerMuted));
+    top.appendChild(micIndicator);
+
     card.appendChild(top);
 
     if (!isSelf) {
       const volRow = document.createElement("div");
       volRow.className = "volume-row";
-      const lbl = document.createElement("span");
-      lbl.textContent = "Громкость";
+      volRow.appendChild(makeVolumeSvg());
       const currentVol = state.voiceEngine ? state.voiceEngine.getParticipantVolume(p.userId) : 1;
       const pct = document.createElement("span");
-      pct.className = "mono";
+      pct.className = "volume-pct";
       pct.textContent = `${Math.round(currentVol * 100)}%`;
 
       const slider = document.createElement("input");
@@ -1189,7 +1286,6 @@ function renderParticipants() {
         state.voiceEngine?.setParticipantVolume(p.userId, val);
       });
 
-      volRow.appendChild(lbl);
       volRow.appendChild(slider);
       volRow.appendChild(pct);
       card.appendChild(volRow);
@@ -1207,11 +1303,16 @@ function renderMessages() {
   if (!state.messages.length) {
     const empty = document.createElement("div");
     empty.className = "msg-empty";
+    const art = document.createElement("img");
+    art.src = "./assets/img_empty_chat.jpg";
+    art.alt = "";
+    art.className = "msg-empty-art";
     const title = document.createElement("strong");
     title.textContent = "Сообщений пока нет";
     const sub = document.createElement("span");
     sub.className = "hint-text";
     sub.textContent = "Напишите привет друзьям или отправьте ссылку-приглашение.";
+    empty.appendChild(art);
     empty.appendChild(title);
     empty.appendChild(sub);
     list.appendChild(empty);
@@ -1219,10 +1320,11 @@ function renderMessages() {
   }
 
   for (const msg of state.messages) {
+    const timeLabel = formatMessageTime(msg.createdAt);
     if (msg.kind === "system") {
       const el = document.createElement("div");
       el.className = "msg-system";
-      el.textContent = msg.text || "";
+      el.textContent = timeLabel ? `${msg.text || ""} · ${timeLabel}` : msg.text || "";
       list.appendChild(el);
       continue;
     }
@@ -1230,12 +1332,20 @@ function renderMessages() {
     const mine = msg.senderId === myUid;
     const bubble = document.createElement("div");
     bubble.className = `msg-bubble${mine ? " mine" : ""}`;
-    if (!mine) {
-      const sender = document.createElement("div");
-      sender.className = "msg-sender";
-      sender.textContent = msg.senderName || "Участник";
-      bubble.appendChild(sender);
+    const head = document.createElement("div");
+    head.className = "msg-head";
+    const sender = document.createElement("span");
+    sender.className = "msg-sender";
+    sender.textContent = mine ? `${msg.senderName || "Вы"} (вы)` : msg.senderName || "Участник";
+    head.appendChild(sender);
+    if (timeLabel) {
+      const time = document.createElement("span");
+      time.className = "msg-time";
+      time.textContent = timeLabel;
+      head.appendChild(time);
     }
+    bubble.appendChild(head);
+
     const text = document.createElement("div");
     text.className = "msg-text";
     text.textContent = msg.text || "";
@@ -1320,19 +1430,9 @@ async function copyText(text, successMsg) {
   }
 }
 
-async function shareInvite() {
+async function copyInviteLink() {
   if (!state.roomCode) return;
-  const link = getInviteLink();
-  const text = `Присоединяйся к голосовой комнате Voice Room! Код: ${state.roomCode}\n${link}`;
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: "Voice Room", text, url: link });
-      return;
-    } catch (_) {
-      // user cancelled or unsupported
-    }
-  }
-  await copyText(text, "Ссылка и код скопированы");
+  await copyText(getInviteLink(), "Ссылка на комнату скопирована");
 }
 
 function setActiveTab(tab) {
@@ -1495,9 +1595,7 @@ function wireEvents() {
   $("btn-copy-code").addEventListener("click", () => {
     if (state.roomCode) copyText(state.roomCode, `Код комнаты скопирован: ${state.roomCode}`);
   });
-  $("btn-copy-link-dock").addEventListener("click", () => {
-    if (state.roomCode) copyText(getInviteLink(), "Ссылка на комнату скопирована");
-  });
+  $("btn-copy-link").addEventListener("click", copyInviteLink);
   $("btn-voice-fx").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
     renderVoiceEffectsGrid();
@@ -1514,7 +1612,6 @@ function wireEvents() {
       showToast("Разрешите микрофон, чтобы услышать свой голос");
     }
   });
-  $("btn-share-invite").addEventListener("click", shareInvite);
 
   $("tab-participants").addEventListener("click", () => setActiveTab("participants"));
   $("tab-chat").addEventListener("click", () => setActiveTab("chat"));
