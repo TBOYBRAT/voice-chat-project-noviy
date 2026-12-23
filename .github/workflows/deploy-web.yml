@@ -69,6 +69,7 @@ jobs:
             const firebase = parsed.firebase ? parsed.firebase : parsed;
             const databaseId = (parsed.databaseId || fallbackDbId).trim();
             const finalConfig = { firebase, databaseId, turn: parsed.turn || turn };
+            if (parsed.googleClientId) finalConfig.googleClientId = parsed.googleClientId;
             fs.writeFileSync("_site/config.js", "window.VOICE_ROOM_CONFIG = " + JSON.stringify(finalConfig, null, 2) + ";\n");
             console.log("Generated _site/config.js for project:", firebase.projectId || "unknown");
           '

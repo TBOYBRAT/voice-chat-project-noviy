@@ -1,0 +1,73 @@
+name: Deploy Web App (Firebase Hosting)
+
+on:
+  push:
+    paths:
+      - "web/**"
+      - "firebase.json"
+      - ".github/workflows/deploy-firebase-hosting.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy_hosting:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if Firebase service account secret is configured
+        id: check_secret
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$SA" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Set FIREBASE_SERVICE_ACCOUNT secret to enable same-origin Firebase Hosting deploys (fixes iOS Safari Google Sign-In permanently)."
+          fi
+
+      - name: Set up Node.js
+        if: steps.check_secret.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Inject Firebase web config into web/config.js
+        if: steps.check_secret.outputs.configured == 'true'
+        env:
+          FIREBASE_WEB_CONFIG_JSON: ${{ secrets.FIREBASE_WEB_CONFIG_JSON }}
+          FIRESTORE_DATABASE_ID: ${{ secrets.FIRESTORE_DATABASE_ID }}
+          TURN_URL: ${{ secrets.TURN_URL }}
+          TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
+          TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const raw = (process.env.FIREBASE_WEB_CONFIG_JSON || "").trim();
+            if (!raw) {
+              console.error("::error::FIREBASE_WEB_CONFIG_JSON secret is missing.");
+              process.exit(1);
+            }
+            const parsed = JSON.parse(raw);
+            const firebase = parsed.firebase ? parsed.firebase : parsed;
+            const fallbackDbId = (process.env.FIRESTORE_DATABASE_ID || "ai-studio-android-voicecha-8bebd940-b4b3-4439-b038-de6afb45ec36").trim();
+            const databaseId = (parsed.databaseId || fallbackDbId).trim();
+            const turn = {
+              url: (process.env.TURN_URL || "").trim(),
+              username: (process.env.TURN_USERNAME || "").trim(),
+              credential: (process.env.TURN_CREDENTIAL || "").trim(),
+            };
+            const finalConfig = { firebase, databaseId, turn: parsed.turn || turn };
+            if (parsed.googleClientId) finalConfig.googleClientId = parsed.googleClientId;
+            fs.writeFileSync("web/config.js", "window.VOICE_ROOM_CONFIG = " + JSON.stringify(finalConfig, null, 2) + ";\n");
+          '
+
+      - name: Deploy to Firebase Hosting (live)
+        if: steps.check_secret.outputs.configured == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
+          projectId: gen-lang-client-0528445471

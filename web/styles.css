@@ -133,6 +133,13 @@ html, body {
   text-align: center;
 }
 
+.gsi-slot {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+}
+
 .center-col {
   display: flex;
   flex-direction: column;
@@ -723,8 +730,8 @@ input.input-code {
 /* Bottom Dock */
 .room-dock {
   display: grid;
-  grid-template-columns: 1.3fr 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
   flex-shrink: 0;
   background: rgba(13, 21, 40, 0.92);
   border: 1px solid var(--border);
@@ -733,21 +740,33 @@ input.input-code {
 }
 
 .dock-btn {
-  min-height: 52px;
+  min-height: 58px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--panel);
   color: var(--text);
   font-family: var(--font-body);
-  font-size: 0.85rem;
+  font-size: 0.74rem;
   font-weight: 600;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 6px 6px;
   cursor: pointer;
+  min-width: 0;
   -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.dock-btn:active { transform: scale(0.97); }
+
+.dock-btn span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dock-btn-primary {
@@ -760,6 +779,13 @@ input.input-code {
   background: var(--panel-high);
   border-color: var(--border-bright);
   color: var(--text-secondary);
+}
+
+.dock-btn-fx.active {
+  background: var(--violet-bg);
+  border-color: var(--violet);
+  color: var(--violet-soft);
+  box-shadow: 0 0 0 1px rgba(140, 125, 255, 0.35);
 }
 
 .dock-btn-danger {
@@ -891,8 +917,143 @@ input.input-code {
   }
 
   .room-dock {
-    max-width: 560px;
+    max-width: 620px;
     margin: 0 auto;
     width: 100%;
   }
+
+  .dock-btn {
+    flex-direction: row;
+    font-size: 0.85rem;
+    gap: 7px;
+    min-height: 52px;
+  }
+}
+
+/* Voice Effects Picker */
+.fx-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.fx-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  min-height: 60px;
+  font-family: var(--font-body);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fx-card:active {
+  transform: scale(0.98);
+}
+
+.fx-card:hover {
+  border-color: var(--border-bright);
+  background: var(--panel-high);
+}
+
+.fx-card.active {
+  border-color: var(--mint);
+  background: var(--mint-bg);
+  box-shadow: 0 0 0 1px rgba(87, 214, 160, 0.35);
+}
+
+.fx-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: rgba(140, 125, 255, 0.16);
+  color: var(--violet-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fx-card.active .fx-icon {
+  background: rgba(87, 214, 160, 0.22);
+  color: var(--mint);
+}
+
+.fx-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fx-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.fx-desc {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.fx-monitor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--inset);
+  cursor: pointer;
+}
+
+.fx-monitor-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.88rem;
+}
+
+.fx-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--border-bright);
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.fx-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s ease;
+}
+
+.fx-switch:checked {
+  background: var(--mint);
+}
+
+.fx-switch:checked::after {
+  transform: translateX(20px);
 }

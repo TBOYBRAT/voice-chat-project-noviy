@@ -1,8 +1,13 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
-  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -28,6 +33,7 @@ import {
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { WebRtcVoiceEngine } from "./webrtc.js";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -221,10 +227,85 @@ const state = {
   voiceEngine: null,
   signalingStatus: "idle",
   lastError: null,
+  voiceEffect: "normal",
+  voiceMonitor: false,
   isBusy: false,
   isLeaving: false,
   pendingUrlRoomCode: normalizeRoomCode(new URLSearchParams(window.location.search).get("room") || ""),
 };
+
+function isSameOriginAuthDomain() {
+  const authDomain = state.auth?.config?.authDomain || "";
+  return Boolean(authDomain) && window.location.hostname.toLowerCase() === authDomain.toLowerCase();
+}
+
+function isIosDevice() {
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function isLikelyInAppBrowser() {
+  const ua = navigator.userAgent || "";
+  return /WhatsApp|Telegram|Instagram|FBAN|FBAV|Line|MicroMessenger|Viber|TikTok|BytedanceWebview|\bwv\b/i.test(ua);
+}
+
+function getEffectIconSvg(iconKey) {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+
+  const addPath = (d) => {
+    const p = document.createElementNS(svgNS, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  };
+  const addCircle = (cx, cy, r) => {
+    const c = document.createElementNS(svgNS, "circle");
+    c.setAttribute("cx", String(cx));
+    c.setAttribute("cy", String(cy));
+    c.setAttribute("r", String(r));
+    svg.appendChild(c);
+  };
+
+  switch (iconKey) {
+    case "bass":
+      addPath("M4 12v4M8 8v12M12 10v8M16 14v6M20 12v4");
+      break;
+    case "up":
+      addPath("M12 19V5M6 11l6-6 6 6");
+      break;
+    case "bot":
+      addPath("M5 9h14a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z");
+      addPath("M12 5v4M9 14h.01M15 14h.01M9 17h6");
+      break;
+    case "radio":
+      addPath("M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19");
+      addCircle(12, 12, 2);
+      break;
+    case "echo":
+      addCircle(12, 12, 3);
+      addCircle(12, 12, 7);
+      addPath("M12 2a10 10 0 0 1 10 10");
+      break;
+    case "alien":
+      addPath("M12 3c4.5 0 7 3.4 7 7.5 0 4.6-4.2 10.5-7 10.5S5 15.1 5 10.5C5 6.4 7.5 3 12 3z");
+      addPath("M8.5 11.5c1 .5 2 .5 2.5 1.5M15.5 11.5c-1 .5-2 .5-2.5 1.5");
+      break;
+    default:
+      addPath("M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z");
+      addPath("M19 10v2a7 7 0 0 1-14 0v-2M12 19v3");
+      break;
+  }
+  return svg;
+}
 
 // Register PWA service worker
 if ("serviceWorker" in navigator) {
@@ -254,17 +335,48 @@ function init() {
   }
 
   state.turnConfig = cfg.turn || {};
-  state.app = initializeApp(cfg.firebase);
-  state.auth = getAuth(state.app);
+
+  // Automatically align authDomain when served from Firebase Hosting (*.web.app / *.firebaseapp.com)
+  // so Firebase Auth stays 100% same-origin on iOS Safari (prevents "missing initial state").
+  const currentHost = window.location.hostname.toLowerCase();
+  const projectId = String(cfg.firebase.projectId || "").toLowerCase();
+  const isFirebaseHostingHost =
+    Boolean(projectId) &&
+    (currentHost === `${projectId}.firebaseapp.com` || currentHost === `${projectId}.web.app`);
+  const effectiveFirebaseConfig = isFirebaseHostingHost
+    ? { ...cfg.firebase, authDomain: currentHost }
+    : cfg.firebase;
+
+  state.app = initializeApp(effectiveFirebaseConfig);
+  state.auth = initializeAuth(state.app, {
+    persistence: [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence],
+    popupRedirectResolver: browserPopupRedirectResolver,
+  });
   state.db = getFirestore(state.app, cfg.databaseId);
 
+  // Show Safari guidance only on cross-origin hosts / in-app browsers
+  const sameOriginNow = isSameOriginAuthDomain();
+  const inApp = isLikelyInAppBrowser();
+  $("in-app-browser-banner").classList.toggle("hidden", !inApp);
+  $("btn-copy-site-link").classList.toggle("hidden", !(inApp || (!sameOriginNow && isIosDevice())));
+
+  renderVoiceEffectsGrid();
   wireEvents();
 
-  getRedirectResult(state.auth).catch((err) => {
-    if (err?.code && err.code !== "auth/no-current-user") {
-      setBanner("auth-error", err.message || "Не удалось завершить вход через Google.");
-    }
-  });
+  // Optional direct Google Identity Services flow (bypasses firebaseapp.com/__/auth/handler completely)
+  if (cfg.googleClientId && !sameOriginNow) {
+    setupDirectGoogleSignIn(cfg.googleClientId);
+  }
+
+  // Only read redirect results when the site and Firebase Auth share the same origin.
+  // Cross-origin redirect on GitHub Pages triggers "missing initial state" on iOS Safari.
+  if (sameOriginNow) {
+    getRedirectResult(state.auth).catch((err) => {
+      if (err?.code && err.code !== "auth/no-current-user") {
+        setBanner("auth-error", err.message || "Не удалось завершить вход через Google.");
+      }
+    });
+  }
 
   onAuthStateChanged(state.auth, (user) => {
     state.user = user;
@@ -284,6 +396,49 @@ function init() {
       showScreen("home");
     }
   });
+}
+
+function setupDirectGoogleSignIn(googleClientId) {
+  const existing = document.getElementById("gsi-client-script");
+  if (existing) return;
+  const script = document.createElement("script");
+  script.id = "gsi-client-script";
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.defer = true;
+  script.onload = () => {
+    if (!window.google?.accounts?.id) return;
+    window.google.accounts.id.initialize({
+      client_id: googleClientId,
+      callback: async (response) => {
+        if (!response?.credential) return;
+        setBanner("auth-error", "");
+        try {
+          const cred = GoogleAuthProvider.credential(response.credential);
+          await signInWithCredential(state.auth, cred);
+        } catch (err) {
+          setBanner("auth-error", err?.message || "Не удалось войти через Google.");
+        }
+      },
+      ux_mode: "popup",
+      auto_select: false,
+    });
+    const host = document.getElementById("gsi-button-slot");
+    if (host) {
+      host.classList.remove("hidden");
+      host.replaceChildren();
+      window.google.accounts.id.renderButton(host, {
+        theme: "filled_blue",
+        size: "large",
+        shape: "pill",
+        text: "signin_with",
+        locale: "ru",
+        width: 300,
+      });
+      $("btn-google-signin").classList.add("hidden");
+    }
+  };
+  document.head.appendChild(script);
 }
 
 function renderProfileUI() {
@@ -353,30 +508,33 @@ async function handleSignIn() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
 
-  const authDomain = state.auth?.config?.authDomain || "";
-  const isSameOriginAuth =
-    Boolean(authDomain) && window.location.hostname.toLowerCase() === authDomain.toLowerCase();
+  const sameOrigin = isSameOriginAuthDomain();
 
   try {
     await signInWithPopup(state.auth, provider);
   } catch (err) {
     const code = err?.code || "";
-    if (code === "auth/popup-closed-by-user") {
+    const msg = String(err?.message || "");
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
       // User dismissed popup — no error banner needed
     } else if (
       (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") &&
-      isSameOriginAuth
+      sameOrigin
     ) {
       await signInWithRedirect(state.auth, provider).catch((redirErr) => {
         setBanner("auth-error", redirErr.message || "Не удалось открыть вход через Google.");
       });
     } else if (
       code === "auth/popup-blocked" ||
-      code === "auth/operation-not-supported-in-this-environment"
+      code === "auth/operation-not-supported-in-this-environment" ||
+      code === "auth/web-storage-unsupported" ||
+      code === "auth/internal-error" ||
+      msg.toLowerCase().includes("initial state")
     ) {
+      $("btn-copy-site-link").classList.remove("hidden");
       setBanner(
         "auth-error",
-        "Safari заблокировал окно входа Google. Откройте сайт прямо в Safari (не внутри WhatsApp), временно выключите «Настройки → Safari → Блокировка всплывающих окон» и нажмите кнопку снова."
+        "Встроенный браузер или Safari заблокировал окно входа Google. Нажмите «Скопировать ссылку для Safari», откройте Safari вручную, вставьте ссылку и войдите там (не внутри WhatsApp)."
       );
     } else if (code === "auth/unauthorized-domain") {
       setBanner(
@@ -384,6 +542,7 @@ async function handleSignIn() {
         "Этот домен ещё не добавлен в Firebase Console → Authentication → Settings → Authorized domains."
       );
     } else {
+      $("btn-copy-site-link").classList.remove("hidden");
       setBanner("auth-error", err?.message || "Ошибка входа через Google.");
     }
   } finally {
@@ -649,12 +808,16 @@ function enterRoomScreen(roomCode, engine) {
   state.isLeaving = false;
   state.signalingStatus = "connecting";
   state.lastError = null;
+  state.voiceEffect = "normal";
+  state.voiceMonitor = false;
+  $("toggle-voice-monitor").checked = false;
 
   $("room-title").textContent = `Комната ${roomCode}`;
   setBanner("room-error-banner", "");
   $("room-mic-banner").classList.toggle("hidden", engine.hasMicPermission);
   $("room-audio-unlock-banner").classList.add("hidden");
   updateMicControlsUI();
+  updateVoiceEffectUI();
   setActiveTab("participants");
 
   // Update URL query param for easy copying/refreshing
@@ -898,6 +1061,66 @@ function updateRoomStatusUI() {
   $("room-status-text").textContent = text;
 }
 
+function renderVoiceEffectsGrid() {
+  const grid = $("voice-fx-grid");
+  if (!grid) return;
+  grid.replaceChildren();
+  for (const fx of VOICE_EFFECTS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `fx-card${state.voiceEffect === fx.id ? " active" : ""}`;
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-checked", String(state.voiceEffect === fx.id));
+    btn.dataset.fxId = fx.id;
+
+    const iconWrap = document.createElement("span");
+    iconWrap.className = "fx-icon";
+    iconWrap.appendChild(getEffectIconSvg(fx.icon));
+
+    const copy = document.createElement("span");
+    copy.className = "fx-copy";
+    const name = document.createElement("span");
+    name.className = "fx-name";
+    name.textContent = fx.name;
+    const desc = document.createElement("span");
+    desc.className = "fx-desc";
+    desc.textContent = fx.desc;
+    copy.appendChild(name);
+    copy.appendChild(desc);
+
+    btn.appendChild(iconWrap);
+    btn.appendChild(copy);
+    btn.addEventListener("click", () => selectVoiceEffect(fx.id));
+    grid.appendChild(btn);
+  }
+}
+
+function selectVoiceEffect(effectId) {
+  state.voiceEffect = effectId;
+  state.voiceEngine?.setVoiceEffect(effectId);
+  updateVoiceEffectUI();
+  const meta = getVoiceEffectMeta(effectId);
+  showToast(effectId === "normal" ? "Голос: обычный" : `Эффект включён: ${meta.name}`);
+}
+
+function updateVoiceEffectUI() {
+  const meta = getVoiceEffectMeta(state.voiceEffect);
+  const isActive = state.voiceEffect !== "normal";
+
+  $("btn-voice-fx").classList.toggle("active", isActive);
+  $("label-fx-btn").textContent = isActive ? meta.name : "Голос";
+
+  const pill = $("room-fx-pill");
+  pill.classList.toggle("hidden", !isActive);
+  pill.textContent = isActive ? `Эффект: ${meta.name}` : "";
+
+  document.querySelectorAll(".fx-card").forEach((card) => {
+    const selected = card.dataset.fxId === state.voiceEffect;
+    card.classList.toggle("active", selected);
+    card.setAttribute("aria-checked", String(selected));
+  });
+}
+
 function renderParticipants() {
   const list = $("participants-list");
   list.replaceChildren();
@@ -1047,6 +1270,7 @@ function renderDiagnostics() {
   addRow("Комната", state.roomCode || "Не выбрана");
   addRow("Сигналинг (Firestore)", state.signalingStatus === "connected" ? "Подключено" : state.signalingStatus === "error" ? "Ошибка связи" : "Ожидание комнаты");
   addRow("Разрешение микрофона", rtc.micPermissionGranted ? "Разрешено" : "Запрещено");
+  addRow("Эффект голоса", getVoiceEffectMeta(rtc.voiceEffect || state.voiceEffect).name);
   addRow(
     "STUN / TURN",
     rtc.turnConfigured
@@ -1152,6 +1376,11 @@ function cleanupRoomLocalOnly() {
   state.participants = [];
   state.messages = [];
   state.signalingStatus = "idle";
+  state.voiceEffect = "normal";
+  state.voiceMonitor = false;
+  $("modal-voice-fx")?.classList.add("hidden");
+  const monToggle = $("toggle-voice-monitor");
+  if (monToggle) monToggle.checked = false;
   const url = new URL(window.location.href);
   url.searchParams.delete("room");
   window.history.replaceState({}, "", url.toString());
@@ -1211,6 +1440,9 @@ async function leaveRoomCleanly() {
 
 function wireEvents() {
   $("btn-google-signin").addEventListener("click", handleSignIn);
+  $("btn-copy-site-link").addEventListener("click", () => {
+    copyText(window.location.href, "Ссылка скопирована — вставьте её в Safari");
+  });
   $("btn-sign-out").addEventListener("click", handleSignOut);
 
   $("btn-pick-avatar").addEventListener("click", () => $("avatar-file-input").click());
@@ -1265,6 +1497,22 @@ function wireEvents() {
   });
   $("btn-copy-link-dock").addEventListener("click", () => {
     if (state.roomCode) copyText(getInviteLink(), "Ссылка на комнату скопирована");
+  });
+  $("btn-voice-fx").addEventListener("click", () => {
+    state.voiceEngine?.unlockAudio();
+    renderVoiceEffectsGrid();
+    $("modal-voice-fx").classList.remove("hidden");
+  });
+  $("btn-close-fx").addEventListener("click", () => $("modal-voice-fx").classList.add("hidden"));
+  $("modal-voice-fx").addEventListener("click", (e) => {
+    if (e.target === $("modal-voice-fx")) $("modal-voice-fx").classList.add("hidden");
+  });
+  $("toggle-voice-monitor").addEventListener("change", (e) => {
+    state.voiceMonitor = Boolean(e.target.checked);
+    state.voiceEngine?.setVoiceMonitor(state.voiceMonitor);
+    if (state.voiceMonitor && !state.voiceEngine?.hasMicPermission) {
+      showToast("Разрешите микрофон, чтобы услышать свой голос");
+    }
   });
   $("btn-share-invite").addEventListener("click", shareInvite);
 

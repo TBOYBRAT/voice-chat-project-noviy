@@ -1,5 +1,6 @@
 // WebRTC full-mesh voice engine matching Android's WebRtcVoiceEngine.kt protocol 1:1.
 // Uses deterministic offerer election (myUid < remoteUid), UNIFIED_PLAN, and ICE buffering.
+import { VoiceEffectsProcessor } from "./voice-effects.js";
 
 export class WebRtcVoiceEngine {
   constructor({ myUid, turnConfig, audioContainer, onSendSignal, onDiagnosticsChange, onAutoplayBlocked }) {
@@ -12,6 +13,11 @@ export class WebRtcVoiceEngine {
 
     this.localStream = null;
     this.localAudioTrack = null;
+    this.outgoingStream = null;
+    this.outgoingAudioTrack = null;
+    this.voiceEffect = "normal";
+    this.voiceEffects = new VoiceEffectsProcessor(null);
+
     this.hasMicPermission = false;
     this.isMuted = true;
     this.initialized = false;
@@ -37,6 +43,9 @@ export class WebRtcVoiceEngine {
       const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
       if (AudioContextCtor && !this.audioCtx) {
         this.audioCtx = new AudioContextCtor();
+      }
+      if (this.audioCtx) {
+        this.voiceEffects.setAudioContext(this.audioCtx);
       }
       if (this.audioCtx && this.audioCtx.state === "suspended") {
         this.audioCtx.resume().catch(() => {});
@@ -98,26 +107,11 @@ export class WebRtcVoiceEngine {
       this.hasMicPermission = Boolean(this.localAudioTrack);
 
       if (this.localAudioTrack) {
+        this.ensureAudioContext();
         this.setupLocalAnalyser(stream);
+        this.rebuildOutgoingTrack();
         // Attach or replace track on any existing PeerConnections
-        for (const [remoteUid, pc] of this.peerConnections.entries()) {
-          const sender = pc.getSenders().find((s) => s.track && s.track.kind === "audio");
-          if (sender) {
-            sender.replaceTrack(this.localAudioTrack).catch(() => {});
-          } else {
-            const transceiver = pc.getTransceivers().find((t) => t.receiver?.track?.kind === "audio");
-            if (transceiver) {
-              transceiver.direction = "sendrecv";
-              transceiver.sender.replaceTrack(this.localAudioTrack).catch(() => {});
-            } else {
-              pc.addTrack(this.localAudioTrack, stream);
-            }
-          }
-          // Trigger renegotiation if we're the deterministic offerer
-          if (this.myUid < remoteUid && pc.signalingState === "stable") {
-            this.createAndSendOffer(remoteUid, pc);
-          }
-        }
+        this.syncOutgoingTrackToPeers(true);
       }
       this.setMuted(!this.hasMicPermission);
       return this.hasMicPermission;
@@ -129,15 +123,106 @@ export class WebRtcVoiceEngine {
     }
   }
 
-  setupLocalAnalyser(stream) {
+  ensureAudioContext() {
     try {
       if (!this.audioCtx) {
         const Ctor = window.AudioContext || window.webkitAudioContext;
         if (Ctor) this.audioCtx = new Ctor();
       }
-      if (!this.audioCtx) return;
-      const source = this.audioCtx.createMediaStreamSource(stream);
-      const analyser = this.audioCtx.createAnalyser();
+      if (this.audioCtx) {
+        this.voiceEffects.setAudioContext(this.audioCtx);
+        if (this.audioCtx.state === "suspended") {
+          this.audioCtx.resume().catch(() => {});
+        }
+      }
+    } catch (_) {
+      // ignore
+    }
+    return this.audioCtx;
+  }
+
+  rebuildOutgoingTrack() {
+    if (!this.localStream || !this.localAudioTrack) {
+      this.voiceEffects.disposeGraph();
+      this.outgoingStream = null;
+      this.outgoingAudioTrack = null;
+      return;
+    }
+    if (this.voiceEffect === "normal") {
+      this.voiceEffects.disposeGraph();
+      this.outgoingStream = this.localStream;
+      this.outgoingAudioTrack = this.localAudioTrack;
+      this.outgoingAudioTrack.enabled = !this.isMuted;
+      return;
+    }
+    const ctx = this.ensureAudioContext();
+    if (!ctx) {
+      this.outgoingStream = this.localStream;
+      this.outgoingAudioTrack = this.localAudioTrack;
+      return;
+    }
+    this.voiceEffects.setMuted(this.isMuted);
+    const processedTrack = this.voiceEffects.apply(this.localStream, this.voiceEffect);
+    if (processedTrack && this.voiceEffects.processedStream) {
+      this.outgoingStream = this.voiceEffects.processedStream;
+      this.outgoingAudioTrack = processedTrack;
+      // Keep raw mic active so the Web Audio effect graph keeps receiving audio
+      this.localAudioTrack.enabled = true;
+      this.outgoingAudioTrack.enabled = !this.isMuted;
+    } else {
+      this.outgoingStream = this.localStream;
+      this.outgoingAudioTrack = this.localAudioTrack;
+      this.outgoingAudioTrack.enabled = !this.isMuted;
+    }
+  }
+
+  syncOutgoingTrackToPeers(allowRenegotiate = false) {
+    const track = this.outgoingAudioTrack || this.localAudioTrack;
+    const stream = this.outgoingStream || this.localStream;
+    if (!track || !stream) return;
+
+    for (const [remoteUid, pc] of this.peerConnections.entries()) {
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === "audio");
+      if (sender) {
+        sender.replaceTrack(track).catch(() => {});
+      } else {
+        const transceiver = pc.getTransceivers().find((t) => t.receiver?.track?.kind === "audio");
+        if (transceiver) {
+          if (allowRenegotiate) transceiver.direction = "sendrecv";
+          transceiver.sender.replaceTrack(track).catch(() => {});
+        } else if (allowRenegotiate) {
+          pc.addTrack(track, stream);
+        }
+      }
+      if (allowRenegotiate && this.myUid < remoteUid && pc.signalingState === "stable") {
+        this.createAndSendOffer(remoteUid, pc);
+      }
+    }
+  }
+
+  setVoiceEffect(effectId) {
+    this.voiceEffect = effectId || "normal";
+    this.unlockAudio();
+    if (!this.hasMicPermission || !this.localStream) {
+      this.publishDiagnostics();
+      return;
+    }
+    this.rebuildOutgoingTrack();
+    this.syncOutgoingTrackToPeers(false);
+    this.publishDiagnostics();
+  }
+
+  setVoiceMonitor(enabled) {
+    this.unlockAudio();
+    this.voiceEffects.setMonitorEnabled(enabled);
+  }
+
+  setupLocalAnalyser(stream) {
+    try {
+      const ctx = this.ensureAudioContext();
+      if (!ctx) return;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       source.connect(analyser);
       this.localAnalyser = { analyser, data: new Uint8Array(analyser.frequencyBinCount) };
@@ -167,7 +252,12 @@ export class WebRtcVoiceEngine {
 
   setMuted(muted) {
     this.isMuted = this.hasMicPermission ? Boolean(muted) : true;
-    if (this.localAudioTrack) {
+    this.voiceEffects.setMuted(this.isMuted);
+    if (this.voiceEffect !== "normal" && this.outgoingAudioTrack && this.outgoingAudioTrack !== this.localAudioTrack) {
+      // Keep raw track flowing into Web Audio graph while muting output gain & outgoing track
+      if (this.localAudioTrack) this.localAudioTrack.enabled = true;
+      this.outgoingAudioTrack.enabled = !this.isMuted;
+    } else if (this.localAudioTrack) {
       this.localAudioTrack.enabled = !this.isMuted;
     }
     if (this.isMuted) {
@@ -251,10 +341,12 @@ export class WebRtcVoiceEngine {
       this.attachRemoteStream(remoteUid, stream);
     };
 
-    if (this.localAudioTrack && this.localStream) {
-      pc.addTrack(this.localAudioTrack, this.localStream);
+    const sendTrack = this.outgoingAudioTrack || this.localAudioTrack;
+    const sendStream = this.outgoingStream || this.localStream;
+    if (sendTrack && sendStream) {
+      pc.addTrack(sendTrack, sendStream);
     } else {
-      // Ensure listener-only participants can still receive Android's audio track
+      // Ensure listener-only participants can still receive audio tracks
       pc.addTransceiver("audio", { direction: "recvonly" });
     }
 
@@ -458,6 +550,7 @@ export class WebRtcVoiceEngine {
     return {
       micPermissionGranted: this.hasMicPermission,
       turnConfigured: this.isTurnConfigured,
+      voiceEffect: this.voiceEffect,
       peers,
     };
   }
@@ -474,6 +567,8 @@ export class WebRtcVoiceEngine {
     }
     this.pendingIce.clear();
     this.speakingMap.clear();
+    this.voiceEffects.setMonitorEnabled(false);
+    this.voiceEffects.disposeGraph();
     if (this.localStream) {
       this.localStream.getTracks().forEach((t) => {
         try { t.stop(); } catch (_) {}
@@ -481,11 +576,14 @@ export class WebRtcVoiceEngine {
     }
     this.localStream = null;
     this.localAudioTrack = null;
+    this.outgoingStream = null;
+    this.outgoingAudioTrack = null;
     this.localAnalyser = null;
     if (this.audioCtx) {
       try { this.audioCtx.close(); } catch (_) {}
       this.audioCtx = null;
     }
+    this.voiceEffects.setAudioContext(null);
     this.initialized = false;
     this.publishDiagnostics();
   }

@@ -58,15 +58,22 @@
     <div class="card card-narrow auth-card">
       <div class="auth-hero">
         <img src="./icon.svg" alt="Voice Room" class="logo-xl" />
-        <p class="eyebrow">ANDROID · IPHONE · ПК</p>
+        <p class="eyebrow">IPHONE · ANDROID · ПК</p>
         <h1 class="title-xl">Собирайтесь и общайтесь</h1>
         <p class="body-text center-text">
-          Войдите через Google, чтобы подключаться к тем же приватным голосовым комнатам,
-          что и в приложении на Android (до 10 участников).
+          Войдите через Google, чтобы создавать приватные голосовые комнаты до 10 участников и общаться прямо в браузере.
         </p>
       </div>
 
+      <div id="in-app-browser-banner" class="banner banner-warn hidden" role="status">
+        <span>
+          Похоже, ссылка открыта внутри мессенджера (например, WhatsApp). Встроенный браузер блокирует вход Google — скопируйте ссылку и откройте её в <strong>Safari</strong> или <strong>Chrome</strong>.
+        </span>
+      </div>
+
       <div id="auth-error" class="banner banner-error hidden" role="alert"></div>
+
+      <div id="gsi-button-slot" class="gsi-slot hidden"></div>
 
       <button id="btn-google-signin" class="btn btn-primary btn-lg btn-full" type="button">
         <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
@@ -78,11 +85,19 @@
         <span id="auth-btn-label">Войти через Google</span>
       </button>
 
+      <button id="btn-copy-site-link" class="btn btn-outline btn-sm btn-full hidden" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </svg>
+        <span>Скопировать ссылку для Safari</span>
+      </button>
+
       <p class="hint-text center-text">
         Аккаунт используется только для защищённого входа в комнаты и сигналинга WebRTC.
       </p>
       <p class="hint-text center-text safari-tip">
-        Совет для iPhone: нажмите «Поделиться» в Safari → «На экран „Домой“», чтобы запускать как приложение.
+        Совет для iPhone: сначала войдите в <strong>Safari</strong> (не внутри WhatsApp). Потом можно нажать «Поделиться» → «На экран „Домой“».
       </p>
     </div>
   </main>
@@ -174,7 +189,7 @@
       </section>
 
       <p class="hint-text">
-        До 10 участников · Аудио передаётся напрямую через WebRTC (единая комната с Android-приложением). В строгих мобильных сетях/VPN может понадобиться TURN-сервер.
+        До 10 участников · Аудио передаётся напрямую через WebRTC прямо в браузере, со встроенными эффектами изменения голоса. В строгих мобильных сетях/VPN может понадобиться TURN-сервер.
       </p>
     </div>
   </main>
@@ -188,6 +203,7 @@
           <div class="room-code-line">
             <h1 id="room-title" class="title-md mono">Комната ------</h1>
             <span id="room-count-pill" class="pill pill-violet">0/10</span>
+            <span id="room-fx-pill" class="pill pill-mint hidden">Обычный</span>
           </div>
           <p id="room-status-text" class="subtitle-sm">Подключение аудио…</p>
         </div>
@@ -272,6 +288,17 @@
           <span id="label-mic-btn">Выключить</span>
         </button>
 
+        <button id="btn-voice-fx" class="dock-btn dock-btn-fx" type="button" aria-label="Эффекты голоса">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v18"/>
+            <path d="M8 7v10"/>
+            <path d="M16 7v10"/>
+            <path d="M4 10v4"/>
+            <path d="M20 10v4"/>
+          </svg>
+          <span id="label-fx-btn">Голос</span>
+        </button>
+
         <button id="btn-copy-link-dock" class="dock-btn" type="button">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
@@ -327,6 +354,32 @@
         </button>
       </div>
       <div id="diag-content" class="diag-list"></div>
+    </div>
+  </div>
+
+  <!-- Voice Effects Modal -->
+  <div id="modal-voice-fx" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-fx-title">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-fx-title" class="title-lg">Изменение голоса</h2>
+          <p class="subtitle-sm">Собеседники слышат эффект в реальном времени</p>
+        </div>
+        <button id="btn-close-fx" class="icon-btn" type="button" aria-label="Закрыть">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <div id="voice-fx-grid" class="fx-grid" role="radiogroup" aria-label="Выбор эффекта голоса"></div>
+      <label class="fx-monitor-row">
+        <div class="fx-monitor-copy">
+          <strong>Слышать свой голос</strong>
+          <span class="hint-text">Для проверки эффекта (используйте наушники, чтобы не было эха)</span>
+        </div>
+        <input id="toggle-voice-monitor" type="checkbox" class="fx-switch" />
+      </label>
     </div>
   </div>
 
