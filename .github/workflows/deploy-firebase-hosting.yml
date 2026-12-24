@@ -96,17 +96,18 @@ jobs:
           channelId: live
           projectId: gen-lang-client-0528445471
 
-      - name: Deploy to custom Firebase Hosting site (optional)
-        if: steps.check_secret.outputs.configured == 'true' && vars.HOSTING_SITE_ID != ''
+      - name: Deploy to tboycall.web.app (live)
+        if: steps.check_secret.outputs.configured == 'true'
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          HOSTING_SITE_ID: ${{ vars.HOSTING_SITE_ID }}
+          SITE_ID: ${{ vars.HOSTING_SITE_ID || 'tboycall' }}
         run: |
           node -e '
             const fs = require("node:fs");
             const cfg = JSON.parse(fs.readFileSync("firebase.json", "utf8"));
             const hosting = Array.isArray(cfg.hosting) ? cfg.hosting[0] : cfg.hosting;
-            cfg.hosting = { ...hosting, site: process.env.HOSTING_SITE_ID.trim() };
+            const siteId = process.env.SITE_ID.trim().replace(/^https?:\/\//i, "").replace(/\.web\.app\/?$/i, "").replace(/\/+$/, "");
+            cfg.hosting = { ...hosting, site: siteId };
             fs.writeFileSync("firebase.json", JSON.stringify(cfg, null, 2));
           '
           TMP_SA="$(mktemp)"
