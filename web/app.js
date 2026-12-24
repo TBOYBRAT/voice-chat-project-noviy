@@ -1191,6 +1191,11 @@ function updateRoomStatusUI() {
   if (state.signalingStatus === "error") {
     text = "Потеря связи с сервером";
     dotCls = "dot-rose";
+  } else if (state.peerHealth.iceBlocked) {
+    text = engine?.isTurnConfigured
+      ? "Сеть блокирует звук · проверьте VPN"
+      : "VPN/сеть блокируют звук · нужен TURN";
+    dotCls = "dot-amber";
   } else if (state.peerHealth.reconnecting > 0) {
     text = "Переподключение аудио…";
     dotCls = "dot-amber";
@@ -1268,6 +1273,9 @@ function updateAudioHealthUI() {
   if (!state.roomCode) {
     text = "Авто";
     dotCls = "dot-muted";
+  } else if (h.iceBlocked) {
+    text = `Блокировка сети/VPN ${h.connected}/${h.total}`;
+    dotCls = "dot-amber";
   } else if (h.reconnecting > 0) {
     text = `Переподключение ${h.connected}/${h.total}`;
     dotCls = "dot-amber";
@@ -1447,12 +1455,20 @@ function renderAudioDevicesUI() {
         })
       );
     }
-    outNote.textContent = "Фон и экран удерживаются автоматически";
+    outNote.textContent = state.peerHealth?.iceBlocked
+      ? state.voiceEngine?.isTurnConfigured
+        ? "Не удаётся пробить сеть — проверьте VPN или Wi-Fi"
+        : "Отключите VPN на обоих телефонах или добавьте TURN-сервер"
+      : "Фон и экран удерживаются автоматически";
   } else {
     outSection.classList.add("hidden");
-    outNote.textContent = isIosDevice()
-      ? "Наушники (AirPlay) и защита фона работают автоматически"
-      : "Наушники и защита фона работают автоматически";
+    outNote.textContent = state.peerHealth?.iceBlocked
+      ? state.voiceEngine?.isTurnConfigured
+        ? "Не удаётся пробить сеть — проверьте VPN или Wi-Fi"
+        : "Отключите VPN на обоих телефонах или добавьте TURN-сервер"
+      : isIosDevice()
+        ? "Наушники (AirPlay) и защита фона работают автоматически"
+        : "Наушники и защита фона работают автоматически";
   }
 
   // Input devices (Microphones)

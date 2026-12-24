@@ -110,8 +110,21 @@ export class WebRtcVoiceEngine {
     this.boundDeviceChange = () => this.handleDeviceChange();
   }
 
+  get normalizedTurnUrls() {
+    const raw = this.turnConfig?.urls ?? this.turnConfig?.url ?? "";
+    if (Array.isArray(raw)) {
+      return raw.map((u) => String(u || "").trim()).filter(Boolean);
+    }
+    const single = String(raw || "").trim();
+    return single ? [single] : [];
+  }
+
   get isTurnConfigured() {
-    return Boolean(this.turnConfig.url && this.turnConfig.username && this.turnConfig.credential);
+    return Boolean(
+      this.normalizedTurnUrls.length > 0 &&
+        this.turnConfig?.username &&
+        this.turnConfig?.credential
+    );
   }
 
   get isOutputSelectionSupported() {
@@ -303,6 +316,24 @@ export class WebRtcVoiceEngine {
       const meta = this.getOrCreatePeerMeta(remoteUid);
       const ice = pc.iceConnectionState;
       const conn = pc.connectionState;
+
+      if (ice === "checking") {
+        if (!meta.checkingSince) meta.checkingSince = now;
+        if (!meta.iceHintShown && now - meta.checkingSince >= 8000) {
+          meta.iceHintShown = true;
+          healthChanged = true;
+          this.onNotice?.(
+            this.isTurnConfigured
+              ? "Не удаётся пробить сеть — проверьте VPN или Wi-Fi"
+              : "Сеть или VPN блокируют звук — отключите VPN"
+          );
+        }
+      } else {
+        meta.checkingSince = 0;
+        if (ice === "connected" || ice === "completed") {
+          meta.iceHintShown = false;
+        }
+      }
 
       if (ice === "disconnected" || conn === "disconnected") {
         if (!meta.disconnectedAt) meta.disconnectedAt = now;
@@ -850,10 +881,12 @@ export class WebRtcVoiceEngine {
     const servers = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
     ];
     if (this.isTurnConfigured) {
+      const urls = this.normalizedTurnUrls;
       servers.push({
-        urls: this.turnConfig.url,
+        urls: urls.length === 1 ? urls[0] : urls,
         username: this.turnConfig.username,
         credential: this.turnConfig.credential,
       });
@@ -871,6 +904,8 @@ export class WebRtcVoiceEngine {
         createdAt: Date.now(),
         disconnectedAt: 0,
         lastRestartAt: 0,
+        checkingSince: 0,
+        iceHintShown: false,
       };
       this.peerMeta.set(remoteUid, meta);
     }
@@ -881,16 +916,25 @@ export class WebRtcVoiceEngine {
     const total = this.peerConnections.size;
     let connected = 0;
     let reconnecting = 0;
-    for (const pc of this.peerConnections.values()) {
+    let iceBlocked = false;
+    const now = Date.now();
+    for (const [remoteUid, pc] of this.peerConnections.entries()) {
       const ice = pc.iceConnectionState;
       const conn = pc.connectionState;
+      const meta = this.peerMeta.get(remoteUid);
       if (ice === "connected" || ice === "completed" || conn === "connected") {
         connected++;
       } else if (ice === "disconnected" || ice === "failed" || conn === "disconnected" || conn === "failed") {
         reconnecting++;
+      } else if (
+        ice === "checking" &&
+        meta &&
+        (meta.iceHintShown || (meta.checkingSince > 0 && now - meta.checkingSince >= 8000))
+      ) {
+        iceBlocked = true;
       }
     }
-    return { total, connected, reconnecting };
+    return { total, connected, reconnecting, iceBlocked };
   }
 
   emitPeerHealth() {
@@ -933,16 +977,20 @@ export class WebRtcVoiceEngine {
     const meta = this.getOrCreatePeerMeta(remoteUid);
     meta.createdAt = Date.now();
     meta.disconnectedAt = 0;
+    meta.checkingSince = 0;
+    meta.iceHintShown = false;
     meta.makingOffer = false;
     meta.ignoreOffer = false;
 
     const pc = new RTCPeerConnection({
       iceServers: this.buildIceServers(),
+      iceCandidatePoolSize: 2,
       sdpSemantics: "unified-plan",
     });
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
+        this.signalsSent++;
         this.onSendSignal(remoteUid, "ice", {
           candidate: event.candidate.candidate,
           sdpMid: event.candidate.sdpMid || "",
@@ -954,11 +1002,18 @@ export class WebRtcVoiceEngine {
 
     pc.oniceconnectionstatechange = () => {
       const s = pc.iceConnectionState;
-      if (s === "failed") {
+      if (s === "checking") {
+        if (!meta.checkingSince) meta.checkingSince = Date.now();
+      } else if (s === "failed") {
+        meta.checkingSince = 0;
         this.restartPeerConnection(remoteUid, { iceRestart: true });
       } else if (s === "connected" || s === "completed") {
         meta.disconnectedAt = 0;
+        meta.checkingSince = 0;
+        meta.iceHintShown = false;
         this.refreshRemotePlayback(false);
+      } else {
+        meta.checkingSince = 0;
       }
       this.emitPeerHealth();
       this.publishDiagnostics();
@@ -1255,7 +1310,7 @@ export class WebRtcVoiceEngine {
         `ice:${pc.iceConnectionState} sig:${pc.signalingState} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
       );
     }
-    const base = `v11 · mic:${micState} · ctx:${ctxState} · sig:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v12 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
     const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
     const errPart = this.lastError ? ` · err:${this.lastError}` : "";
     return `${base}${peerPart}${errPart}`;
