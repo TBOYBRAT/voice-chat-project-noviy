@@ -128,6 +128,183 @@ service cloud.firestore {
               roomData.memberHeartbeats[uid] < request.time - duration.value(90, 's'));
     }
 
+    function pairKey(a, b) {
+      return a < b ? a + '_' + b : b + '_' + a;
+    }
+
+    function isFriendOf(userId, friendId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/friends/$(friendId));
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.uid == uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 2 &&
+             data.displayName.size() <= 24 &&
+             data.tag is string &&
+             data.tag.matches('^[0-9]{4}$') &&
+             data.handleKey is string &&
+             data.handleKey.size() >= 4 &&
+             data.handleKey.size() <= 128 &&
+             (!('avatarBase64' in data) || (data.avatarBase64 is string && data.avatarBase64.size() <= 180000)) &&
+             data.avatarColorIndex is int &&
+             data.avatarColorIndex >= 0 &&
+             data.avatarColorIndex <= 7 &&
+             (!('activeRoomCode' in data) || (data.activeRoomCode is string && data.activeRoomCode.size() <= 16)) &&
+             (!('lastSeenAt' in data) || isValidTimestamp(data.lastSeenAt)) &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // --- USER PROFILES (exact lookup by uid only; no open enumeration) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       userId == request.auth.uid &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'tag', 'handleKey', 'avatarColorIndex', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'tag', 'handleKey', 'avatarBase64', 'avatarColorIndex', 'activeRoomCode', 'lastSeenAt', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       userId == request.auth.uid &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'tag', 'handleKey', 'avatarBase64', 'avatarColorIndex', 'activeRoomCode', 'lastSeenAt', 'createdAt', 'updatedAt']);
+
+      allow delete: if false;
+
+      // --- SYMMETRIC FRIENDS LIST ---
+      match /friends/{friendId} {
+        allow get, list: if isSignedIn() && userId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(friendId) &&
+                         friendId != userId &&
+                         incoming().uid == friendId &&
+                         incoming().keys().hasAll(['uid', 'createdAt']) &&
+                         incoming().keys().hasOnly(['uid', 'displayName', 'tag', 'avatarColorIndex', 'avatarBase64', 'createdAt']) &&
+                         (
+                           userId == request.auth.uid ||
+                           friendId == request.auth.uid
+                         ) &&
+                         exists(/databases/$(database)/documents/friendRequests/$(pairKey(userId, friendId))) &&
+                         (
+                           get(/databases/$(database)/documents/friendRequests/$(pairKey(userId, friendId))).data.status in ['pending', 'accepted'] ||
+                           getAfter(/databases/$(database)/documents/friendRequests/$(pairKey(userId, friendId))).data.status == 'accepted'
+                         );
+
+        allow update: if isSignedIn() &&
+                         userId == request.auth.uid &&
+                         incoming().uid == existing().uid &&
+                         incoming().keys().hasOnly(['uid', 'displayName', 'tag', 'avatarColorIndex', 'avatarBase64', 'createdAt']);
+
+        allow delete: if isSignedIn() &&
+                         (userId == request.auth.uid || friendId == request.auth.uid);
+      }
+
+      // --- ROOM INVITES (friends-only) ---
+      match /invites/{inviteId} {
+        allow get, list: if isSignedIn() && userId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(inviteId) &&
+                         incoming().fromUid == request.auth.uid &&
+                         incoming().fromUid != userId &&
+                         isFriendOf(userId, request.auth.uid) &&
+                         isValidRoomCode(incoming().roomCode) &&
+                         isRoomActive(incoming().roomCode) &&
+                         isRoomMember(incoming().roomCode) &&
+                         incoming().fromName is string &&
+                         incoming().fromName.size() >= 1 &&
+                         incoming().fromName.size() <= 24 &&
+                         incoming().fromColorIndex is int &&
+                         incoming().fromColorIndex >= 0 &&
+                         incoming().fromColorIndex <= 7 &&
+                         (!('fromAvatarBase64' in incoming()) || (incoming().fromAvatarBase64 is string && incoming().fromAvatarBase64.size() <= 180000)) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         incoming().keys().hasAll(['fromUid', 'fromName', 'fromColorIndex', 'roomCode', 'createdAt']) &&
+                         incoming().keys().hasOnly(['fromUid', 'fromName', 'fromColorIndex', 'fromAvatarBase64', 'roomCode', 'createdAt']);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         (userId == request.auth.uid || existing().fromUid == request.auth.uid);
+      }
+    }
+
+    // --- EXACT HANDLE LOOKUP (ник#тег -> uid; no listing) ---
+    match /handles/{handleKey} {
+      allow get: if isSignedIn() && handleKey.size() >= 4 && handleKey.size() <= 128;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().handleKey == handleKey &&
+                       incoming().keys().hasAll(['uid', 'handleKey', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'handleKey', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       existing().uid == request.auth.uid &&
+                       incoming().uid == request.auth.uid &&
+                       incoming().handleKey == handleKey &&
+                       incoming().keys().hasOnly(['uid', 'handleKey', 'updatedAt']);
+
+      allow delete: if isSignedIn() && existing().uid == request.auth.uid;
+    }
+
+    // --- FRIEND REQUESTS (deterministic pair id: uidA_uidB) ---
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn() &&
+                    (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       incoming().fromUid == request.auth.uid &&
+                       incoming().toUid is string &&
+                       incoming().toUid.size() >= 1 &&
+                       incoming().toUid != request.auth.uid &&
+                       requestId == pairKey(incoming().fromUid, incoming().toUid) &&
+                       incoming().status == 'pending' &&
+                       incoming().fromName is string &&
+                       incoming().fromName.size() >= 2 &&
+                       incoming().fromName.size() <= 24 &&
+                       incoming().fromTag is string &&
+                       incoming().fromTag.matches('^[0-9]{4}$') &&
+                       incoming().fromColorIndex is int &&
+                       incoming().fromColorIndex >= 0 &&
+                       incoming().fromColorIndex <= 7 &&
+                       (!('fromAvatarBase64' in incoming()) || (incoming().fromAvatarBase64 is string && incoming().fromAvatarBase64.size() <= 180000)) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       incoming().keys().hasAll(['fromUid', 'toUid', 'fromName', 'fromTag', 'fromColorIndex', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromTag', 'fromColorIndex', 'fromAvatarBase64', 'status', 'createdAt', 'updatedAt']);
+
+      allow update: if isSignedIn() &&
+                       (
+                         (
+                           existing().toUid == request.auth.uid &&
+                           existing().status == 'pending' &&
+                           incoming().status in ['accepted', 'declined'] &&
+                           incoming().fromUid == existing().fromUid &&
+                           incoming().toUid == existing().toUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                         ) ||
+                         (
+                           incoming().fromUid == request.auth.uid &&
+                           incoming().toUid == existing().toUid &&
+                           existing().status == 'declined' &&
+                           incoming().status == 'pending' &&
+                           incoming().keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromTag', 'fromColorIndex', 'fromAvatarBase64', 'status', 'createdAt', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
+    }
+
     // --- ROOMS ---
     match /rooms/{roomId} {
       // Exact room lookup allowed for authenticated users who know the room code

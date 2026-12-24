@@ -1309,21 +1309,63 @@ export class WebRtcVoiceEngine {
     }
   }
 
-  // --- SPEAKING LEVEL POLLING ---
+  // --- SPEAKING LEVEL POLLING (AnalyserNode + WebRTC getSynchronizationSources + smooth hold) ---
   pollSpeakingLevels() {
     if (!this.initialized) return this.speakingMap;
+    const now = Date.now();
+    if (!this.speakingHoldUntil) this.speakingHoldUntil = new Map();
+
+    const updateSpeakingState = (uid, level, threshold) => {
+      if (level > threshold) {
+        this.speakingHoldUntil.set(uid, now + 380);
+        this.speakingMap.set(uid, true);
+      } else if ((this.speakingHoldUntil.get(uid) || 0) > now) {
+        this.speakingMap.set(uid, true);
+      } else {
+        this.speakingMap.set(uid, false);
+      }
+    };
 
     if (this.localAnalyser && !this.isMuted) {
       const rms = this.computeRms(this.localAnalyser);
       this.localRms = rms;
-      this.speakingMap.set(this.myUid, rms > 0.025);
+      updateSpeakingState(this.myUid, rms, 0.022);
     } else {
       this.localRms = 0;
+      this.speakingHoldUntil.delete(this.myUid);
       this.speakingMap.set(this.myUid, false);
     }
 
-    for (const [remoteUid, node] of this.remoteAnalysers.entries()) {
-      this.speakingMap.set(remoteUid, this.computeRms(node) > 0.025);
+    const remoteUids = new Set([
+      ...this.remoteAnalysers.keys(),
+      ...this.peerConnections.keys(),
+    ]);
+    for (const remoteUid of remoteUids) {
+      let level = 0;
+      const node = this.remoteAnalysers.get(remoteUid);
+      if (node) {
+        level = Math.max(level, this.computeRms(node));
+      }
+      // Chrome Android often outputs zeros on AnalyserNode for WebRTC remote streams;
+      // getSynchronizationSources().audioLevel reads the real decoded RTP voice energy directly!
+      const pc = this.peerConnections.get(remoteUid);
+      if (pc && typeof pc.getReceivers === "function") {
+        try {
+          const receiver = pc.getReceivers().find((r) => r.track && r.track.kind === "audio");
+          if (receiver && typeof receiver.getSynchronizationSources === "function") {
+            const srcs = receiver.getSynchronizationSources();
+            if (Array.isArray(srcs) && srcs.length > 0) {
+              const s = srcs[0];
+              if (typeof s.audioLevel === "number") {
+                level = Math.max(level, s.audioLevel);
+              }
+            }
+          }
+        } catch (_) {
+          // ignore unsupported receiver stats
+        }
+      }
+      updateSpeakingState(remoteUid, level, 0.02);
     }
     return this.speakingMap;
   }
@@ -1362,7 +1404,7 @@ export class WebRtcVoiceEngine {
         `ice:${pc.iceConnectionState}(${gState})${errCode} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
       );
     }
-    const base = `v15 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v16 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
     const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
     const errPart = this.lastError ? ` · err:${this.lastError}` : "";
     return `${base}${peerPart}${errPart}`;
@@ -1372,6 +1414,7 @@ export class WebRtcVoiceEngine {
     this.pendingIce.delete(remoteUid);
     this.signalQueues.delete(remoteUid);
     this.speakingMap.delete(remoteUid);
+    this.speakingHoldUntil?.delete(remoteUid);
     this.remoteStreams.delete(remoteUid);
     this.peerMeta.delete(remoteUid);
 

@@ -34,22 +34,39 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { WebRtcVoiceEngine } from "./webrtc.js";
 import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js";
+import {
+  sanitizeDisplayName,
+  formatFullHandle,
+  loadUserProfile,
+  saveUserProfile,
+  findUserByTag,
+  findUserByUid,
+  sendFriendRequest,
+  acceptFriendRequest,
+  declineFriendRequest,
+  removeFriend,
+  sendRoomInvite,
+  deleteRoomInvite,
+  updateMyPresence,
+} from "./friends.js";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
+const ONLINE_THRESHOLD_MS = 90_000;
 const HEARTBEAT_INTERVAL_MS = 25_000;
+const HOME_PRESENCE_INTERVAL_MS = 45_000;
+const PRESENCE_RENDER_INTERVAL_MS = 30_000;
 const ROOM_TTL_HOURS = 12;
-const PROFILE_STORAGE_KEY = "voice_room_web_profile_v1";
 
 const AVATAR_PALETTE = [
-  "#4F9DA6",
+  "#5288C1",
   "#43B89C",
-  "#5A8DEE",
+  "#6AB2F2",
   "#C47B9B",
   "#D9A441",
-  "#7C83D8",
+  "#6C9FD8",
   "#54A8B8",
-  "#8C7AE6",
+  "#4F9DA6",
 ];
 
 // DOM helpers
@@ -59,19 +76,21 @@ const screens = {
   loading: $("screen-loading"),
   configError: $("screen-config-error"),
   auth: $("screen-auth"),
+  onboarding: $("screen-onboarding"),
   home: $("screen-home"),
   room: $("screen-room"),
 };
 
 function showScreen(name) {
   Object.entries(screens).forEach(([key, el]) => {
-    el.classList.toggle("hidden", key !== name);
+    if (el) el.classList.toggle("hidden", key !== name);
   });
 }
 
 let toastTimer = null;
 function showToast(text) {
   const el = $("toast");
+  if (!el) return;
   el.textContent = text;
   el.classList.remove("hidden");
   clearTimeout(toastTimer);
@@ -80,6 +99,7 @@ function showToast(text) {
 
 function setBanner(id, message) {
   const el = $(id);
+  if (!el) return;
   if (!message) {
     el.textContent = "";
     el.classList.add("hidden");
@@ -89,14 +109,6 @@ function setBanner(id, message) {
   }
 }
 
-function normalizeRoomCode(raw) {
-  return String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
-}
-
-function isValidRoomCode(code) {
-  return code.length >= 4 && code.length <= 16 && /^[A-Z0-9]+$/.test(code);
-}
-
 function generateRoomCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const bytes = new Uint8Array(6);
@@ -104,60 +116,39 @@ function generateRoomCode() {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
-function sanitizeNickname(raw) {
-  return String(raw || "").trim().replace(/\s+/g, " ").slice(0, 24);
+function isValidRoomCode(code) {
+  return typeof code === "string" && code.length >= 4 && code.length <= 16 && /^[A-Z0-9]+$/.test(code);
 }
 
 function hashSeed(seed) {
   let h = 0;
-  for (let i = 0; i < seed.length; i++) {
-    h = (Math.imul(31, h) + seed.charCodeAt(i)) | 0;
+  const text = String(seed || "vr");
+  for (let i = 0; i < text.length; i++) {
+    h = (Math.imul(31, h) + text.charCodeAt(i)) | 0;
   }
   return Math.abs(h) % AVATAR_PALETTE.length;
 }
 
-function loadLocalProfile(uid, fallbackName) {
-  let saved = {};
-  try {
-    saved = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || "{}");
-  } catch (_) {
-    saved = {};
-  }
-  return {
-    nickname: sanitizeNickname(saved.nickname || fallbackName || ""),
-    avatarBase64:
-      typeof saved.avatarBase64 === "string" &&
-      saved.avatarBase64.startsWith("data:image/") &&
-      saved.avatarBase64.length <= 180_000
-        ? saved.avatarBase64
-        : null,
-    avatarColorIndex:
-      typeof saved.avatarColorIndex === "number"
-        ? Math.max(0, Math.min(7, saved.avatarColorIndex))
-        : hashSeed(uid || fallbackName || "vr"),
-  };
-}
-
-function saveLocalProfile(profile) {
-  try {
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-  } catch (_) {
-    // ignore storage quota errors
-  }
+function getTimestampMs(ts) {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === "function") return ts.toMillis();
+  if (typeof ts.seconds === "number") return ts.seconds * 1000;
+  if (typeof ts === "number") return ts;
+  return 0;
 }
 
 function buildAvatarElement(displayName, colorIndex, avatarBase64, sizeClass, speaking = false) {
   const div = document.createElement("div");
   div.className = `avatar ${sizeClass}${speaking ? " speaking" : ""}`;
-  div.style.background = AVATAR_PALETTE[(colorIndex || 0) % AVATAR_PALETTE.length];
+  div.style.background = AVATAR_PALETTE[(Number(colorIndex) || 0) % AVATAR_PALETTE.length];
 
-  if (avatarBase64 && avatarBase64.startsWith("data:image/") && avatarBase64.length <= 180_000) {
+  if (typeof avatarBase64 === "string" && avatarBase64.startsWith("data:image/") && avatarBase64.length <= 180_000) {
     const img = document.createElement("img");
     img.src = avatarBase64;
     img.alt = displayName || "Аватар";
     div.appendChild(img);
   } else {
-    const initials = (displayName || "?")
+    const initials = String(displayName || "?")
       .trim()
       .split(/\s+/)
       .slice(0, 2)
@@ -168,23 +159,12 @@ function buildAvatarElement(displayName, colorIndex, avatarBase64, sizeClass, sp
   return div;
 }
 
-function localizeRtcState(raw) {
-  switch (String(raw || "").toUpperCase()) {
-    case "NEW": return "Подготовка";
-    case "CHECKING": return "Поиск пути…";
-    case "CONNECTING": return "Подключение…";
-    case "CONNECTED": return "Подключено";
-    case "COMPLETED": return "Стабильно";
-    case "DISCONNECTED": return "Потеря связи";
-    case "FAILED": return "Ошибка связи";
-    case "CLOSED": return "Закрыто";
-    case "STABLE": return "Стабильно";
-    case "HAVE_LOCAL_OFFER":
-    case "HAVE-LOCAL-OFFER": return "Ожидание ответа";
-    case "HAVE_REMOTE_OFFER":
-    case "HAVE-REMOTE-OFFER": return "Получен запрос";
-    default: return raw || "—";
-  }
+function replacePreviewAvatar(id, displayName, colorIndex, avatarBase64, sizeClass) {
+  const current = $(id);
+  if (!current) return;
+  const next = buildAvatarElement(displayName || "?", colorIndex, avatarBase64, sizeClass);
+  next.id = id;
+  current.replaceWith(next);
 }
 
 function peerBadge(participant, isSelf) {
@@ -196,18 +176,23 @@ function peerBadge(participant, isSelf) {
   return { label: "Соединение…", dot: "dot-amber", cls: "" };
 }
 
-function makeMicSvg(muted) {
+function makeSvgIcon(width, height, strokeWidth = 2) {
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("width", "19");
-  svg.setAttribute("height", "19");
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(height));
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-width", String(strokeWidth));
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
+  return { svgNS, svg };
+}
+
+function makeMicSvg(muted) {
+  const { svgNS, svg } = makeSvgIcon(19, 19, 2);
   const addPath = (d) => {
     const p = document.createElementNS(svgNS, "path");
     p.setAttribute("d", d);
@@ -237,23 +222,29 @@ function makeMicSvg(muted) {
 }
 
 function makeVolumeSvg() {
-  const svgNS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("width", "16");
-  svg.setAttribute("height", "16");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
+  const { svgNS, svg } = makeSvgIcon(16, 16, 2);
   const poly = document.createElementNS(svgNS, "polygon");
   poly.setAttribute("points", "11 5 6 9 2 9 2 15 6 15 11 19 11 5");
   svg.appendChild(poly);
   const p = document.createElementNS(svgNS, "path");
   p.setAttribute("d", "M15.54 8.46a5 5 0 0 1 0 7.07");
   svg.appendChild(p);
+  return svg;
+}
+
+function makeTrashSvg() {
+  const { svgNS, svg } = makeSvgIcon(17, 17, 2);
+  const addPath = (d) => {
+    const p = document.createElementNS(svgNS, "path");
+    p.setAttribute("d", d);
+    svg.appendChild(p);
+  };
+  const poly = document.createElementNS(svgNS, "polyline");
+  poly.setAttribute("points", "3 6 5 6 21 6");
+  svg.appendChild(poly);
+  addPath("M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6");
+  addPath("M10 11v6M14 11v6");
+  addPath("M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2");
   return svg;
 }
 
@@ -277,6 +268,28 @@ function mapFirestoreError(err) {
   return err?.message || "Произошла ошибка Firestore.";
 }
 
+function getFriendPresence(friendRecord) {
+  const live = state.friendProfiles.get(friendRecord.uid) || {};
+  const lastSeenMs = getTimestampMs(live.lastSeenAt);
+  const fresh = lastSeenMs > 0 && Date.now() - lastSeenMs <= ONLINE_THRESHOLD_MS;
+  const activeRoomCode = typeof live.activeRoomCode === "string" ? live.activeRoomCode.trim() : "";
+  const inRoom = fresh && isValidRoomCode(activeRoomCode);
+  return {
+    uid: friendRecord.uid,
+    displayName: live.displayName || friendRecord.displayName || "Друг",
+    tag: live.tag || friendRecord.tag || "",
+    avatarBase64: live.avatarBase64 || friendRecord.avatarBase64 || "",
+    avatarColorIndex:
+      typeof live.avatarColorIndex === "number"
+        ? live.avatarColorIndex
+        : Number(friendRecord.avatarColorIndex) || 0,
+    activeRoomCode: inRoom ? activeRoomCode : "",
+    inRoom,
+    online: fresh,
+    rank: inRoom ? 0 : fresh ? 1 : 2,
+  };
+}
+
 // App State
 const state = {
   app: null,
@@ -284,14 +297,27 @@ const state = {
   db: null,
   turnConfig: {},
   user: null,
-  profile: loadLocalProfile("", ""),
+  profile: null, // persisted profile from users/{uid}
+  draftAvatarOnboarding: "",
+  draftAvatarEdit: "",
+  onboardingColorIndex: 0,
   roomCode: null,
   room: null,
   participants: [],
   messages: [],
   unsubscribers: [],
+  homeUnsubscribers: [],
+  friendProfileUnsubs: new Map(),
+  friends: [],
+  friendProfiles: new Map(),
+  friendRequests: [],
+  invites: [],
+  invitedRecently: new Set(),
+  pendingRemoveFriend: null,
   handledSignalIds: new Set(),
   heartbeatTimer: null,
+  homePresenceTimer: null,
+  presenceRenderTimer: null,
   speakingTimer: null,
   speakingUids: new Set(),
   voiceEngine: null,
@@ -306,7 +332,7 @@ const state = {
   peerHealth: { total: 0, connected: 0, reconnecting: 0 },
   audioDevices: null,
   lastRecoveryAt: 0,
-  pendingUrlRoomCode: normalizeRoomCode(new URLSearchParams(window.location.search).get("room") || ""),
+  pendingFriendUid: String(new URLSearchParams(window.location.search).get("friend") || "").trim(),
 };
 
 function isSameOriginAuthDomain() {
@@ -325,18 +351,7 @@ function isLikelyInAppBrowser() {
 }
 
 function getEffectIconSvg(iconKey) {
-  const svgNS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("width", "18");
-  svg.setAttribute("height", "18");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-
+  const { svgNS, svg } = makeSvgIcon(18, 18, 2);
   const addPath = (d) => {
     const p = document.createElementNS(svgNS, "path");
     p.setAttribute("d", d);
@@ -349,7 +364,6 @@ function getEffectIconSvg(iconKey) {
     c.setAttribute("r", String(r));
     svg.appendChild(c);
   };
-
   switch (iconKey) {
     case "bass":
       addPath("M4 12v4M8 8v12M12 10v8M16 14v6M20 12v4");
@@ -382,7 +396,7 @@ function getEffectIconSvg(iconKey) {
   return svg;
 }
 
-// Register PWA service worker (force update check so mobile browsers pick up new releases promptly)
+// Register PWA service worker
 if ("serviceWorker" in navigator) {
   let swReloading = false;
   const hadController = Boolean(navigator.serviceWorker.controller);
@@ -400,7 +414,6 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// Validate runtime config
 function getConfig() {
   const cfg = window.VOICE_ROOM_CONFIG;
   if (!cfg || !cfg.firebase || !cfg.firebase.apiKey || !cfg.firebase.projectId || !cfg.databaseId) {
@@ -422,10 +435,7 @@ function init() {
 
   state.turnConfig = cfg.turn || {};
 
-  // Firebase automatically registers https://<projectId>.firebaseapp.com/__/auth/handler
-  // in Google OAuth 2.0 (NOT .web.app). Redirect .web.app visitors to .firebaseapp.com so the
-  // site stays BOTH 100% same-origin (fixes iOS Safari "missing initial state") AND uses the
-  // valid pre-registered OAuth redirect URI (fixes Google "400: redirect_uri_mismatch").
+  // Redirect .web.app -> .firebaseapp.com so auth stays same-origin and matches OAuth redirect URI
   const currentHost = window.location.hostname.toLowerCase();
   const projectId = String(cfg.firebase.projectId || "").toLowerCase();
   const defaultAuthDomain = String(cfg.firebase.authDomain || `${projectId}.firebaseapp.com`).toLowerCase();
@@ -443,7 +453,6 @@ function init() {
   });
   state.db = getFirestore(state.app, cfg.databaseId);
 
-  // Show Safari guidance only on cross-origin hosts / in-app browsers
   const sameOriginNow = isSameOriginAuthDomain();
   const inApp = isLikelyInAppBrowser();
   $("in-app-browser-banner").classList.toggle("hidden", !inApp);
@@ -452,13 +461,10 @@ function init() {
   renderVoiceEffectsGrid();
   wireEvents();
 
-  // Optional direct Google Identity Services flow (bypasses firebaseapp.com/__/auth/handler completely)
   if (cfg.googleClientId && !sameOriginNow) {
     setupDirectGoogleSignIn(cfg.googleClientId);
   }
 
-  // Only read redirect results when the site and Firebase Auth share the same origin.
-  // Cross-origin redirect on GitHub Pages triggers "missing initial state" on iOS Safari.
   if (sameOriginNow) {
     getRedirectResult(state.auth).catch((err) => {
       if (err?.code && err.code !== "auth/no-current-user") {
@@ -467,24 +473,51 @@ function init() {
     });
   }
 
-  onAuthStateChanged(state.auth, (user) => {
+  onAuthStateChanged(state.auth, async (user) => {
     state.user = user;
     if (!user) {
       cleanupRoomLocalOnly();
+      stopHomeSocialListeners();
+      state.profile = null;
       showScreen("auth");
       return;
     }
 
-    state.profile = loadLocalProfile(user.uid, user.displayName);
-    renderProfileUI();
-
-    if (state.pendingUrlRoomCode && !$("input-room-code").value) {
-      $("input-room-code").value = state.pendingUrlRoomCode;
-    }
-    if (!state.roomCode) {
-      showScreen("home");
+    try {
+      const profile = await loadUserProfile(state.db, user.uid);
+      if (state.user?.uid !== user.uid) return;
+      if (!profile) {
+        stopHomeSocialListeners();
+        prepareOnboardingUI(user);
+        showScreen("onboarding");
+        return;
+      }
+      state.profile = profile;
+      onProfileReady();
+    } catch (err) {
+      stopHomeSocialListeners();
+      setBanner("auth-error", mapFirestoreError(err));
+      showScreen("auth");
     }
   });
+}
+
+function onProfileReady() {
+  renderHomeHeaderUI();
+  startHomeSocialListeners();
+  if (!state.roomCode) {
+    showScreen("home");
+    updateMyPresence(state.db, state.user.uid, "");
+  }
+  if (state.pendingFriendUid && state.pendingFriendUid !== state.user?.uid) {
+    const uidToLoad = state.pendingFriendUid;
+    state.pendingFriendUid = "";
+    const url = new URL(window.location.href);
+    url.searchParams.delete("friend");
+    window.history.replaceState({}, "", url.toString());
+    openAddFriendModal();
+    loadFriendPreviewByUid(uidToLoad);
+  }
 }
 
 function setupDirectGoogleSignIn(googleClientId) {
@@ -530,63 +563,721 @@ function setupDirectGoogleSignIn(googleClientId) {
   document.head.appendChild(script);
 }
 
-function renderProfileUI() {
-  $("input-nickname").value = state.profile.nickname;
-  const preview = $("profile-avatar-preview");
-  preview.replaceWith(
-    Object.assign(
-      buildAvatarElement(
-        state.profile.nickname || "?",
-        state.profile.avatarColorIndex,
-        state.profile.avatarBase64,
-        "avatar-lg"
-      ),
-      { id: "profile-avatar-preview" }
-    )
-  );
-  $("avatar-btn-label").textContent = state.profile.avatarBase64 ? "Изменить фото" : "Выбрать аватар";
-  $("btn-remove-avatar").classList.toggle("hidden", !state.profile.avatarBase64);
+// --- IMAGE RESIZE & COMPRESSION ---
+async function compressAvatarFile(file) {
+  const img = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Не удалось прочитать изображение."));
+      el.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error("Не удалось открыть файл."));
+    reader.readAsDataURL(file);
+  });
+
+  const side = Math.min(img.width, img.height);
+  const sx = (img.width - side) / 2;
+  const sy = (img.height - side) / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, 128, 128);
+
+  let quality = 0.78;
+  let dataUrl = canvas.toDataURL("image/jpeg", quality);
+  while (dataUrl.length > 80_000 && quality > 0.4) {
+    quality -= 0.1;
+    dataUrl = canvas.toDataURL("image/jpeg", quality);
+  }
+  return dataUrl;
 }
 
-async function handleAvatarFile(file) {
-  if (!file) return;
+// --- ONBOARDING & PROFILE ---
+function prepareOnboardingUI(user) {
+  state.draftAvatarOnboarding = "";
+  state.onboardingColorIndex = hashSeed(user.uid || user.displayName || "vr");
+  const suggested = sanitizeDisplayName(user.displayName || "");
+  $("input-onboarding-name").value = suggested;
+  setBanner("onboarding-error", "");
+  renderOnboardingAvatarUI();
+}
+
+function renderOnboardingAvatarUI() {
+  const name = sanitizeDisplayName($("input-onboarding-name").value) || "?";
+  replacePreviewAvatar(
+    "onboarding-avatar-preview",
+    name,
+    state.onboardingColorIndex,
+    state.draftAvatarOnboarding,
+    "avatar-lg"
+  );
+  $("onboarding-avatar-label").textContent = state.draftAvatarOnboarding ? "Изменить фото" : "Добавить фото";
+  $("btn-onboarding-remove-avatar").classList.toggle("hidden", !state.draftAvatarOnboarding);
+}
+
+async function handleOnboardingSubmit(event) {
+  event.preventDefault();
+  if (!state.user) return;
+  const name = sanitizeDisplayName($("input-onboarding-name").value);
+  if (name.length < 2) {
+    setBanner("onboarding-error", "Введите имя длиной от 2 до 24 символов.");
+    return;
+  }
+  setBanner("onboarding-error", "");
+  const btn = $("btn-onboarding-save");
+  btn.disabled = true;
+  btn.textContent = "Сохранение…";
   try {
-    const img = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("Не удалось прочитать изображение."));
-        el.src = reader.result;
-      };
-      reader.onerror = () => reject(new Error("Не удалось открыть файл."));
-      reader.readAsDataURL(file);
+    const saved = await saveUserProfile(state.db, {
+      uid: state.user.uid,
+      displayName: name,
+      avatarBase64: state.draftAvatarOnboarding,
+      avatarColorIndex: state.onboardingColorIndex,
+      existingProfile: null,
     });
-
-    const side = Math.min(img.width, img.height);
-    const sx = (img.width - side) / 2;
-    const sy = (img.height - side) / 2;
-    const canvas = document.createElement("canvas");
-    canvas.width = 128;
-    canvas.height = 128;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, sx, sy, side, side, 0, 0, 128, 128);
-
-    let quality = 0.78;
-    let dataUrl = canvas.toDataURL("image/jpeg", quality);
-    while (dataUrl.length > 80_000 && quality > 0.4) {
-      quality -= 0.1;
-      dataUrl = canvas.toDataURL("image/jpeg", quality);
-    }
-    state.profile.avatarBase64 = dataUrl;
-    saveLocalProfile(state.profile);
-    renderProfileUI();
-    showToast("Аватар сохранён");
+    state.profile = saved;
+    showToast(`Готово! Ваш тег: ${formatFullHandle(saved)}`);
+    onProfileReady();
   } catch (err) {
-    setBanner("home-error", err.message || "Не удалось обработать изображение.");
+    setBanner("onboarding-error", mapFirestoreError(err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Продолжить";
   }
 }
 
+function renderHomeHeaderUI() {
+  if (!state.profile) return;
+  const full = formatFullHandle(state.profile);
+  $("home-me-name").textContent = state.profile.displayName || "Профиль";
+  $("home-me-tag").textContent = `#${state.profile.tag || "0000"}`;
+  replacePreviewAvatar(
+    "home-avatar-preview",
+    state.profile.displayName,
+    state.profile.avatarColorIndex,
+    state.profile.avatarBase64,
+    "avatar-sm"
+  );
+  const myTagEl = $("add-friend-my-tag");
+  if (myTagEl) myTagEl.textContent = full;
+  const editTagEl = $("edit-profile-full-tag");
+  if (editTagEl) editTagEl.textContent = full;
+}
+
+function openEditProfileModal() {
+  if (!state.profile) return;
+  state.draftAvatarEdit = state.profile.avatarBase64 || "";
+  $("input-nickname").value = state.profile.displayName || "";
+  $("edit-profile-full-tag").textContent = formatFullHandle(state.profile);
+  setBanner("edit-profile-error", "");
+  renderEditProfileAvatarUI();
+  $("modal-edit-profile").classList.remove("hidden");
+}
+
+function renderEditProfileAvatarUI() {
+  const name = sanitizeDisplayName($("input-nickname").value) || state.profile?.displayName || "?";
+  replacePreviewAvatar(
+    "profile-avatar-preview",
+    name,
+    state.profile?.avatarColorIndex || 0,
+    state.draftAvatarEdit,
+    "avatar-lg"
+  );
+  $("avatar-btn-label").textContent = state.draftAvatarEdit ? "Изменить фото" : "Выбрать фото";
+  $("btn-remove-avatar").classList.toggle("hidden", !state.draftAvatarEdit);
+}
+
+async function handleEditProfileSubmit(event) {
+  event.preventDefault();
+  if (!state.user || !state.profile) return;
+  const name = sanitizeDisplayName($("input-nickname").value);
+  if (name.length < 2) {
+    setBanner("edit-profile-error", "Введите имя длиной от 2 до 24 символов.");
+    return;
+  }
+  setBanner("edit-profile-error", "");
+  const btn = $("btn-save-profile");
+  btn.disabled = true;
+  btn.textContent = "Сохранение…";
+  try {
+    const saved = await saveUserProfile(state.db, {
+      uid: state.user.uid,
+      displayName: name,
+      avatarBase64: state.draftAvatarEdit,
+      avatarColorIndex: state.profile.avatarColorIndex,
+      existingProfile: state.profile,
+    });
+    state.profile = saved;
+    renderHomeHeaderUI();
+    if (state.roomCode) {
+      const partUpdate = {
+        displayName: saved.displayName,
+        avatarColorIndex: saved.avatarColorIndex,
+      };
+      if (saved.avatarBase64) {
+        partUpdate.avatarBase64 = saved.avatarBase64;
+      } else {
+        partUpdate.avatarBase64 = deleteField();
+      }
+      updateDoc(doc(state.db, "rooms", state.roomCode, "participants", state.user.uid), partUpdate).catch(() => {});
+    }
+    $("modal-edit-profile").classList.add("hidden");
+    showToast("Профиль обновлён");
+  } catch (err) {
+    setBanner("edit-profile-error", mapFirestoreError(err));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Сохранить";
+  }
+}
+
+// --- HOME SOCIAL LISTENERS (INVITES, REQUESTS, FRIENDS, LIVE PRESENCE) ---
+function stopHomeSocialListeners() {
+  state.homeUnsubscribers.forEach((u) => {
+    try { u(); } catch (_) {}
+  });
+  state.homeUnsubscribers = [];
+  for (const unsub of state.friendProfileUnsubs.values()) {
+    try { unsub(); } catch (_) {}
+  }
+  state.friendProfileUnsubs.clear();
+  state.friends = [];
+  state.friendProfiles.clear();
+  state.friendRequests = [];
+  state.invites = [];
+  clearInterval(state.homePresenceTimer);
+  clearInterval(state.presenceRenderTimer);
+  state.homePresenceTimer = null;
+  state.presenceRenderTimer = null;
+}
+
+function startHomeSocialListeners() {
+  stopHomeSocialListeners();
+  const uid = state.user?.uid;
+  if (!uid) return;
+
+  // Incoming room invites
+  state.homeUnsubscribers.push(
+    onSnapshot(
+      collection(state.db, "users", uid, "invites"),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt));
+        state.invites = list;
+        renderInvites();
+      },
+      (err) => console.warn("Invites listener error:", err)
+    )
+  );
+
+  // Incoming friend requests
+  state.homeUnsubscribers.push(
+    onSnapshot(
+      query(
+        collection(state.db, "friendRequests"),
+        where("toUid", "==", uid),
+        where("status", "==", "pending")
+      ),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt));
+        state.friendRequests = list;
+        renderFriendRequests();
+      },
+      (err) => console.warn("Friend requests listener error:", err)
+    )
+  );
+
+  // Confirmed friends list + individual live presence listeners
+  state.homeUnsubscribers.push(
+    onSnapshot(
+      collection(state.db, "users", uid, "friends"),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+        state.friends = list;
+
+        const nextUids = new Set(list.map((f) => f.uid));
+        for (const [fUid, unsub] of state.friendProfileUnsubs.entries()) {
+          if (!nextUids.has(fUid)) {
+            try { unsub(); } catch (_) {}
+            state.friendProfileUnsubs.delete(fUid);
+            state.friendProfiles.delete(fUid);
+          }
+        }
+        for (const friend of list) {
+          if (!state.friendProfileUnsubs.has(friend.uid)) {
+            const unsub = onSnapshot(
+              doc(state.db, "users", friend.uid),
+              (pSnap) => {
+                if (pSnap.exists()) {
+                  state.friendProfiles.set(friend.uid, pSnap.data());
+                } else {
+                  state.friendProfiles.delete(friend.uid);
+                }
+                renderFriends();
+                if (!$("modal-invite-friends").classList.contains("hidden")) {
+                  renderInviteFriendsModal();
+                }
+              },
+              () => {}
+            );
+            state.friendProfileUnsubs.set(friend.uid, unsub);
+          }
+        }
+
+        renderFriends();
+        if (!$("modal-invite-friends").classList.contains("hidden")) {
+          renderInviteFriendsModal();
+        }
+      },
+      (err) => console.warn("Friends listener error:", err)
+    )
+  );
+
+  // Home presence heartbeat every 45s (only updates empty activeRoomCode when not inside a room)
+  state.homePresenceTimer = setInterval(() => {
+    if (state.user && !state.roomCode && document.visibilityState === "visible") {
+      updateMyPresence(state.db, state.user.uid, "");
+    }
+  }, HOME_PRESENCE_INTERVAL_MS);
+
+  // Periodically re-render friends so >90s stale online status expires gracefully
+  state.presenceRenderTimer = setInterval(() => {
+    if (!state.roomCode) renderFriends();
+  }, PRESENCE_RENDER_INTERVAL_MS);
+}
+
+function renderInvites() {
+  const section = $("invites-section");
+  const list = $("invites-list");
+  if (!section || !list) return;
+  list.replaceChildren();
+  section.classList.toggle("hidden", state.invites.length === 0);
+
+  for (const inv of state.invites) {
+    const row = document.createElement("div");
+    row.className = "tg-row tg-row-invite";
+
+    const avWrap = document.createElement("div");
+    avWrap.className = "avatar-wrap";
+    avWrap.appendChild(
+      buildAvatarElement(inv.fromName || "Друг", inv.fromColorIndex || 0, inv.fromAvatarBase64 || "", "avatar-md")
+    );
+    const dot = document.createElement("span");
+    dot.className = "presence-dot in-room";
+    avWrap.appendChild(dot);
+
+    const main = document.createElement("div");
+    main.className = "tg-row-main";
+    const nameEl = document.createElement("span");
+    nameEl.className = "tg-row-name";
+    nameEl.textContent = inv.fromName || "Друг";
+    const sub = document.createElement("span");
+    sub.className = "tg-row-sub in-room";
+    sub.textContent = "Зовёт вас в голосовой чат";
+    main.appendChild(nameEl);
+    main.appendChild(sub);
+
+    const actions = document.createElement("div");
+    actions.className = "tg-row-actions";
+
+    const joinBtn = document.createElement("button");
+    joinBtn.type = "button";
+    joinBtn.className = "btn btn-mint btn-sm";
+    joinBtn.textContent = "Войти";
+    joinBtn.addEventListener("click", async () => {
+      const code = inv.roomCode;
+      deleteRoomInvite(state.db, state.user.uid, inv.id);
+      if (isValidRoomCode(code)) {
+        await joinRoomByCode(code);
+      }
+    });
+
+    const hideBtn = document.createElement("button");
+    hideBtn.type = "button";
+    hideBtn.className = "icon-btn icon-btn-sm";
+    hideBtn.setAttribute("aria-label", "Скрыть приглашение");
+    const { svgNS, svg } = makeSvgIcon(17, 17, 2);
+    const l1 = document.createElementNS(svgNS, "line");
+    l1.setAttribute("x1", "18"); l1.setAttribute("y1", "6"); l1.setAttribute("x2", "6"); l1.setAttribute("y2", "18");
+    const l2 = document.createElementNS(svgNS, "line");
+    l2.setAttribute("x1", "6"); l2.setAttribute("y1", "6"); l2.setAttribute("x2", "18"); l2.setAttribute("y2", "18");
+    svg.appendChild(l1); svg.appendChild(l2);
+    hideBtn.appendChild(svg);
+    hideBtn.addEventListener("click", () => deleteRoomInvite(state.db, state.user.uid, inv.id));
+
+    actions.appendChild(joinBtn);
+    actions.appendChild(hideBtn);
+
+    row.appendChild(avWrap);
+    row.appendChild(main);
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
+function renderFriendRequests() {
+  const section = $("requests-section");
+  const list = $("requests-list");
+  if (!section || !list) return;
+  list.replaceChildren();
+  section.classList.toggle("hidden", state.friendRequests.length === 0);
+
+  for (const req of state.friendRequests) {
+    const row = document.createElement("div");
+    row.className = "tg-row tg-row-request";
+
+    row.appendChild(
+      buildAvatarElement(req.fromName || "?", req.fromColorIndex || 0, req.fromAvatarBase64 || "", "avatar-md")
+    );
+
+    const main = document.createElement("div");
+    main.className = "tg-row-main";
+    const titleLine = document.createElement("div");
+    titleLine.className = "tg-row-title-line";
+    const nameEl = document.createElement("span");
+    nameEl.className = "tg-row-name";
+    nameEl.textContent = req.fromName || "Пользователь";
+    titleLine.appendChild(nameEl);
+    if (req.fromTag) {
+      const tagEl = document.createElement("span");
+      tagEl.className = "tg-row-tag";
+      tagEl.textContent = `#${req.fromTag}`;
+      titleLine.appendChild(tagEl);
+    }
+    const sub = document.createElement("span");
+    sub.className = "tg-row-sub online";
+    sub.textContent = "Хочет добавить вас в друзья";
+    main.appendChild(titleLine);
+    main.appendChild(sub);
+
+    const actions = document.createElement("div");
+    actions.className = "tg-row-actions";
+
+    const acceptBtn = document.createElement("button");
+    acceptBtn.type = "button";
+    acceptBtn.className = "btn btn-primary btn-xs";
+    acceptBtn.textContent = "Принять";
+    acceptBtn.addEventListener("click", async () => {
+      acceptBtn.disabled = true;
+      try {
+        await acceptFriendRequest(state.db, state.profile, req);
+        showToast(`${req.fromName || "Друг"} добавлен в друзья`);
+      } catch (err) {
+        setBanner("home-error", mapFirestoreError(err));
+        acceptBtn.disabled = false;
+      }
+    });
+
+    const declineBtn = document.createElement("button");
+    declineBtn.type = "button";
+    declineBtn.className = "btn btn-danger-soft btn-xs";
+    declineBtn.textContent = "Отклонить";
+    declineBtn.addEventListener("click", async () => {
+      declineBtn.disabled = true;
+      try {
+        await declineFriendRequest(state.db, req);
+        showToast("Заявка отклонена");
+      } catch (err) {
+        setBanner("home-error", mapFirestoreError(err));
+        declineBtn.disabled = false;
+      }
+    });
+
+    actions.appendChild(acceptBtn);
+    actions.appendChild(declineBtn);
+
+    row.appendChild(main);
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
+function renderFriends() {
+  const list = $("friends-list");
+  const countEl = $("friends-count");
+  const emptyEl = $("friends-empty");
+  if (!list || !countEl || !emptyEl) return;
+
+  list.replaceChildren();
+  const enriched = state.friends.map(getFriendPresence).sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.displayName.localeCompare(b.displayName, "ru");
+  });
+
+  countEl.textContent = String(enriched.length);
+  emptyEl.classList.toggle("hidden", enriched.length > 0);
+
+  for (const f of enriched) {
+    const row = document.createElement("div");
+    row.className = "tg-row";
+
+    const avWrap = document.createElement("div");
+    avWrap.className = "avatar-wrap";
+    avWrap.appendChild(buildAvatarElement(f.displayName, f.avatarColorIndex, f.avatarBase64, "avatar-md"));
+    const dot = document.createElement("span");
+    dot.className = `presence-dot${f.inRoom ? " in-room" : f.online ? " online" : ""}`;
+    avWrap.appendChild(dot);
+
+    const main = document.createElement("div");
+    main.className = "tg-row-main";
+    const titleLine = document.createElement("div");
+    titleLine.className = "tg-row-title-line";
+    const nameEl = document.createElement("span");
+    nameEl.className = "tg-row-name";
+    nameEl.textContent = f.displayName;
+    titleLine.appendChild(nameEl);
+    if (f.tag) {
+      const tagEl = document.createElement("span");
+      tagEl.className = "tg-row-tag";
+      tagEl.textContent = `#${f.tag}`;
+      titleLine.appendChild(tagEl);
+    }
+
+    const sub = document.createElement("span");
+    sub.className = `tg-row-sub${f.inRoom ? " in-room" : f.online ? " online" : ""}`;
+    sub.textContent = f.inRoom ? "В комнате" : f.online ? "В сети" : "Не в сети";
+    main.appendChild(titleLine);
+    main.appendChild(sub);
+
+    const actions = document.createElement("div");
+    actions.className = "tg-row-actions";
+
+    if (f.inRoom && f.activeRoomCode) {
+      const joinBtn = document.createElement("button");
+      joinBtn.type = "button";
+      joinBtn.className = "btn btn-mint btn-sm";
+      joinBtn.textContent = "Войти";
+      joinBtn.addEventListener("click", () => joinRoomByCode(f.activeRoomCode));
+      actions.appendChild(joinBtn);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "icon-btn icon-btn-sm icon-btn-danger";
+    delBtn.title = `Удалить ${f.displayName}`;
+    delBtn.setAttribute("aria-label", `Удалить ${f.displayName}`);
+    delBtn.appendChild(makeTrashSvg());
+    delBtn.addEventListener("click", () => {
+      state.pendingRemoveFriend = f;
+      $("modal-remove-friend-body").textContent = `Удалить «${f.displayName}» из друзей? Вы сможете добавить его снова по Ник#тег.`;
+      $("modal-remove-friend").classList.remove("hidden");
+    });
+    actions.appendChild(delBtn);
+
+    row.appendChild(avWrap);
+    row.appendChild(main);
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
+// --- ADD FRIEND MODAL (#tag PRIMARY, INVITE LINK OPTIONAL) ---
+function openAddFriendModal() {
+  setBanner("add-friend-error", "");
+  const res = $("add-friend-result");
+  res.replaceChildren();
+  res.classList.add("hidden");
+  $("input-friend-tag").value = "";
+  if (state.profile) {
+    $("add-friend-my-tag").textContent = formatFullHandle(state.profile);
+  }
+  $("modal-add-friend").classList.remove("hidden");
+}
+
+function renderSearchResultCard(foundProfile) {
+  const host = $("add-friend-result");
+  host.replaceChildren();
+  host.classList.remove("hidden");
+
+  if (!foundProfile) {
+    const empty = document.createElement("p");
+    empty.className = "hint-text center-text";
+    empty.textContent = "Пользователь с таким тегом не найден.";
+    host.appendChild(empty);
+    return;
+  }
+
+  const card = document.createElement("div");
+  card.className = "search-result-card";
+  card.appendChild(
+    buildAvatarElement(
+      foundProfile.displayName || "?",
+      foundProfile.avatarColorIndex || 0,
+      foundProfile.avatarBase64 || "",
+      "avatar-md"
+    )
+  );
+
+  const main = document.createElement("div");
+  main.className = "tg-row-main";
+  const nameEl = document.createElement("span");
+  nameEl.className = "tg-row-name";
+  nameEl.textContent = foundProfile.displayName || "Пользователь";
+  const tagEl = document.createElement("span");
+  tagEl.className = "tg-row-sub mono";
+  tagEl.textContent = formatFullHandle(foundProfile);
+  main.appendChild(nameEl);
+  main.appendChild(tagEl);
+
+  card.appendChild(main);
+
+  const isMe = foundProfile.uid === state.user?.uid;
+  const alreadyFriend = state.friends.some((f) => f.uid === foundProfile.uid);
+
+  if (isMe) {
+    const pill = document.createElement("span");
+    pill.className = "pill pill-accent";
+    pill.textContent = "Это вы";
+    card.appendChild(pill);
+  } else if (alreadyFriend) {
+    const pill = document.createElement("span");
+    pill.className = "pill pill-mint";
+    pill.textContent = "В друзьях";
+    card.appendChild(pill);
+  } else {
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn btn-primary btn-sm";
+    addBtn.textContent = "Добавить";
+    addBtn.addEventListener("click", async () => {
+      addBtn.disabled = true;
+      setBanner("add-friend-error", "");
+      try {
+        await sendFriendRequest(state.db, state.profile, foundProfile.uid);
+        addBtn.textContent = "Отправлено";
+        showToast(`Заявка отправлена: ${foundProfile.displayName}`);
+      } catch (err) {
+        setBanner("add-friend-error", err?.message || mapFirestoreError(err));
+        addBtn.disabled = false;
+      }
+    });
+    card.appendChild(addBtn);
+  }
+
+  host.appendChild(card);
+}
+
+async function loadFriendPreviewByUid(uid) {
+  setBanner("add-friend-error", "");
+  try {
+    const found = await findUserByUid(state.db, uid);
+    renderSearchResultCard(found);
+  } catch (err) {
+    setBanner("add-friend-error", mapFirestoreError(err));
+  }
+}
+
+async function handleFriendSearch(event) {
+  event.preventDefault();
+  setBanner("add-friend-error", "");
+  const btn = $("btn-search-friend");
+  btn.disabled = true;
+  try {
+    const found = await findUserByTag(state.db, $("input-friend-tag").value);
+    renderSearchResultCard(found);
+  } catch (err) {
+    const res = $("add-friend-result");
+    res.replaceChildren();
+    res.classList.add("hidden");
+    setBanner("add-friend-error", err?.message || mapFirestoreError(err));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// --- INVITE FRIENDS INSIDE ROOM ---
+function openInviteFriendsModal() {
+  renderInviteFriendsModal();
+  $("modal-invite-friends").classList.remove("hidden");
+}
+
+function renderInviteFriendsModal() {
+  const list = $("invite-friends-list");
+  const empty = $("invite-friends-empty");
+  if (!list || !empty) return;
+  list.replaceChildren();
+
+  const enriched = state.friends.map(getFriendPresence).sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    return a.displayName.localeCompare(b.displayName, "ru");
+  });
+
+  empty.classList.toggle("hidden", enriched.length > 0);
+  const memberSet = new Set(state.participants.map((p) => p.userId));
+
+  for (const f of enriched) {
+    const row = document.createElement("div");
+    row.className = "tg-row";
+
+    const avWrap = document.createElement("div");
+    avWrap.className = "avatar-wrap";
+    avWrap.appendChild(buildAvatarElement(f.displayName, f.avatarColorIndex, f.avatarBase64, "avatar-md"));
+    const dot = document.createElement("span");
+    dot.className = `presence-dot${f.inRoom ? " in-room" : f.online ? " online" : ""}`;
+    avWrap.appendChild(dot);
+
+    const main = document.createElement("div");
+    main.className = "tg-row-main";
+    const nameEl = document.createElement("span");
+    nameEl.className = "tg-row-name";
+    nameEl.textContent = f.displayName;
+    const sub = document.createElement("span");
+    sub.className = `tg-row-sub${f.inRoom ? " in-room" : f.online ? " online" : ""}`;
+    sub.textContent = memberSet.has(f.uid)
+      ? "Уже в этом чате"
+      : f.inRoom
+        ? "В комнате"
+        : f.online
+          ? "В сети"
+          : "Не в сети";
+    main.appendChild(nameEl);
+    main.appendChild(sub);
+
+    const actions = document.createElement("div");
+    actions.className = "tg-row-actions";
+    if (memberSet.has(f.uid)) {
+      const pill = document.createElement("span");
+      pill.className = "pill pill-mint";
+      pill.textContent = "Здесь";
+      actions.appendChild(pill);
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const sent = state.invitedRecently.has(f.uid);
+      btn.className = sent ? "btn btn-outline btn-sm" : "btn btn-primary btn-sm";
+      btn.disabled = sent;
+      btn.textContent = sent ? "Позвано" : "Позвать";
+      btn.addEventListener("click", async () => {
+        if (!state.roomCode || !state.profile) return;
+        btn.disabled = true;
+        try {
+          await sendRoomInvite(state.db, state.profile, f.uid, state.roomCode);
+          state.invitedRecently.add(f.uid);
+          btn.textContent = "Позвано";
+          btn.className = "btn btn-outline btn-sm";
+          showToast(`Приглашение отправлено: ${f.displayName}`);
+        } catch (err) {
+          btn.disabled = false;
+          showToast(mapFirestoreError(err));
+        }
+      });
+      actions.appendChild(btn);
+    }
+
+    row.appendChild(avWrap);
+    row.appendChild(main);
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
+// --- AUTH ---
 async function handleSignIn() {
   setBanner("auth-error", "");
   const btn = $("btn-google-signin");
@@ -596,7 +1287,6 @@ async function handleSignIn() {
 
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
-
   const sameOrigin = isSameOriginAuthDomain();
 
   try {
@@ -605,7 +1295,7 @@ async function handleSignIn() {
     const code = err?.code || "";
     const msg = String(err?.message || "");
     if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-      // User dismissed popup — no error banner needed
+      // dismissed
     } else if (
       (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") &&
       sameOrigin
@@ -623,7 +1313,7 @@ async function handleSignIn() {
       $("btn-copy-site-link").classList.remove("hidden");
       setBanner(
         "auth-error",
-        "Встроенный браузер или Safari заблокировал окно входа Google. Нажмите «Скопировать ссылку для Safari», откройте Safari вручную, вставьте ссылку и войдите там (не внутри WhatsApp)."
+        "Встроенный браузер или Safari заблокировал окно входа Google. Скопируйте ссылку и откройте её в Chrome или Safari вручную."
       );
     } else if (code === "auth/unauthorized-domain") {
       setBanner(
@@ -644,19 +1334,14 @@ async function handleSignOut() {
   if (state.roomCode) {
     await leaveRoomCleanly();
   }
+  stopHomeSocialListeners();
   await signOut(state.auth);
 }
 
-// Firestore Room Operations (matching RoomRepository.kt 1:1)
+// --- ROOM OPERATIONS (NO ROOM CODES SHOWN IN UI) ---
 async function createRoom() {
-  if (state.isBusy || !state.user) return;
-  const nickname = sanitizeNickname($("input-nickname").value);
-  if (!nickname) {
-    setBanner("home-error", "Введите никнейм (от 1 до 24 символов).");
-    return;
-  }
-  state.profile.nickname = nickname;
-  saveLocalProfile(state.profile);
+  if (state.isBusy || !state.user || !state.profile) return;
+  const nickname = state.profile.displayName;
   setBanner("home-error", "");
   setBusy(true);
 
@@ -693,7 +1378,7 @@ async function createRoom() {
     const participantPayload = {
       userId: uid,
       displayName: nickname,
-      avatarColorIndex: state.profile.avatarColorIndex,
+      avatarColorIndex: Number(state.profile.avatarColorIndex) || 0,
       host: true,
       muted: !micGranted,
       audioState: initialAudioState,
@@ -709,7 +1394,7 @@ async function createRoom() {
     batch.set(partRef, participantPayload);
     await batch.commit();
 
-    sendSystemMessage(roomCode, uid, nickname, `Комната ${roomCode} создана. Поделитесь кодом или ссылкой с друзьями.`);
+    sendSystemMessage(roomCode, uid, nickname, "Голосовой чат создан. Нажмите «Пригласить», чтобы позвать друзей.");
     enterRoomScreen(roomCode, engine);
   } catch (err) {
     engine.shutdown();
@@ -719,20 +1404,14 @@ async function createRoom() {
   }
 }
 
-async function joinRoom() {
-  if (state.isBusy || !state.user) return;
-  const nickname = sanitizeNickname($("input-nickname").value);
-  if (!nickname) {
-    setBanner("home-error", "Введите никнейм (от 1 до 24 символов).");
-    return;
-  }
-  const roomCode = normalizeRoomCode($("input-room-code").value);
+async function joinRoomByCode(rawRoomCode) {
+  if (state.isBusy || !state.user || !state.profile) return;
+  const roomCode = String(rawRoomCode || "").trim().toUpperCase();
   if (!isValidRoomCode(roomCode)) {
-    setBanner("home-error", "Код комнаты должен содержать 4–16 латинских букв или цифр.");
+    setBanner("home-error", "Эта комната больше недоступна.");
     return;
   }
-  state.profile.nickname = nickname;
-  saveLocalProfile(state.profile);
+  const nickname = state.profile.displayName;
   setBanner("home-error", "");
   setBusy(true);
 
@@ -744,18 +1423,17 @@ async function joinRoom() {
     const roomRef = doc(state.db, "rooms", roomCode);
     const snap = await getDoc(roomRef);
     if (!snap.exists()) {
-      throw new Error(`Комната ${roomCode} не найдена.`);
+      throw new Error("Друг уже завершил звонок.");
     }
     const data = snap.data();
     if (data.status !== "active") {
-      throw new Error(`Комната ${roomCode} уже закрыта.`);
+      throw new Error("Этот звонок уже завершён.");
     }
     const expiresMs = data.expiresAt?.toMillis?.() || 0;
     if (expiresMs <= Date.now()) {
-      throw new Error(`Срок действия комнаты ${roomCode} истёк.`);
+      throw new Error("Срок действия звонка истёк.");
     }
 
-    // Evict a single stale participant (>90s inactive) when room is full
     const membersNow = Array.isArray(data.memberUids) ? data.memberUids : [];
     if (membersNow.length >= MAX_ROOM_PARTICIPANTS && !membersNow.includes(uid)) {
       const heartbeats = data.memberHeartbeats || {};
@@ -772,20 +1450,20 @@ async function joinRoom() {
     const partRef = doc(state.db, "rooms", roomCode, "participants", uid);
     const initialAudioState = micGranted ? "connected" : "mic_denied";
 
-    // Mirror RoomRepository.kt: ALL reads BEFORE ALL writes!
+    // ALL reads BEFORE ALL writes
     await runTransaction(state.db, async (tx) => {
       const freshSnap = await tx.get(roomRef);
-      if (!freshSnap.exists()) throw new Error(`Комната ${roomCode} не найдена.`);
+      if (!freshSnap.exists()) throw new Error("Друг уже завершил звонок.");
       const fresh = freshSnap.data();
-      if (fresh.status !== "active") throw new Error(`Комната ${roomCode} уже закрыта.`);
+      if (fresh.status !== "active") throw new Error("Этот звонок уже завершён.");
       if ((fresh.expiresAt?.toMillis?.() || 0) <= Date.now()) {
-        throw new Error(`Срок действия комнаты ${roomCode} истёк.`);
+        throw new Error("Срок действия звонка истёк.");
       }
 
       const members = Array.isArray(fresh.memberUids) ? fresh.memberUids : [];
       const alreadyMember = members.includes(uid);
       if (!alreadyMember && members.length >= MAX_ROOM_PARTICIPANTS) {
-        throw new Error(`В комнате уже ${MAX_ROOM_PARTICIPANTS} из ${MAX_ROOM_PARTICIPANTS} участников.`);
+        throw new Error(`В чате уже ${MAX_ROOM_PARTICIPANTS} из ${MAX_ROOM_PARTICIPANTS} участников.`);
       }
 
       const existingPartSnap = await tx.get(partRef);
@@ -804,7 +1482,7 @@ async function joinRoom() {
       if (existingPartSnap.exists()) {
         const partUpdate = {
           displayName: nickname,
-          avatarColorIndex: state.profile.avatarColorIndex,
+          avatarColorIndex: Number(state.profile.avatarColorIndex) || 0,
           muted: !micGranted,
           audioState: initialAudioState,
           lastSeenAt: serverTimestamp(),
@@ -817,7 +1495,7 @@ async function joinRoom() {
         const participantPayload = {
           userId: uid,
           displayName: nickname,
-          avatarColorIndex: state.profile.avatarColorIndex,
+          avatarColorIndex: Number(state.profile.avatarColorIndex) || 0,
           host: fresh.hostUid === uid,
           muted: !micGranted,
           audioState: initialAudioState,
@@ -831,7 +1509,7 @@ async function joinRoom() {
       }
     });
 
-    sendSystemMessage(roomCode, uid, nickname, `${nickname} присоединился к комнате.`);
+    sendSystemMessage(roomCode, uid, nickname, `${nickname} присоединился к чату.`);
     enterRoomScreen(roomCode, engine);
   } catch (err) {
     engine.shutdown();
@@ -906,6 +1584,7 @@ function enterRoomScreen(roomCode, engine) {
   engine.roomCode = roomCode;
   engine.setupMediaSession?.();
   state.handledSignalIds.clear();
+  state.invitedRecently.clear();
   state.participants = [];
   state.messages = [];
   state.isLeaving = false;
@@ -917,7 +1596,7 @@ function enterRoomScreen(roomCode, engine) {
   state.audioDevices = null;
   $("toggle-voice-monitor").checked = false;
 
-  $("room-title").textContent = `Комната ${roomCode}`;
+  $("room-title").textContent = "Голосовой чат";
   setBanner("room-error-banner", "");
   $("room-mic-banner").classList.toggle("hidden", engine.hasMicPermission);
   $("room-audio-unlock-banner").classList.add("hidden");
@@ -927,15 +1606,10 @@ function enterRoomScreen(roomCode, engine) {
   updateAudioSettingsButtonUI();
   setActiveTab("participants");
 
-  // Update URL query param for easy copying/refreshing
-  const url = new URL(window.location.href);
-  url.searchParams.set("room", roomCode);
-  window.history.replaceState({}, "", url.toString());
-
   showScreen("room");
+  updateMyPresence(state.db, state.user.uid, roomCode);
   startRoomListeners(roomCode);
   startHeartbeatAndSpeakingLoops(roomCode);
-  // Automatically keep the screen awake while inside a room
   requestWakeLock();
   engine.listAudioDevices?.().then((info) => {
     if (state.voiceEngine !== engine) return;
@@ -953,13 +1627,13 @@ function startRoomListeners(roomCode) {
       roomRef,
       (snap) => {
         if (!snap.exists()) {
-          showClosedModal("Комната была удалена.");
+          showClosedModal("Звонок был удалён.");
           return;
         }
         const room = snap.data();
         state.room = room;
         if (room.status !== "active") {
-          showClosedModal("Комната была закрыта.");
+          showClosedModal("Звонок был завершён.");
           return;
         }
         state.signalingStatus = "connected";
@@ -992,10 +1666,11 @@ function startRoomListeners(roomCode) {
         const tabLabel = $("tab-participants-label");
         if (tabLabel) tabLabel.textContent = `Участники (${Math.max(1, list.length)})`;
         renderParticipants();
+        if (!$("modal-invite-friends").classList.contains("hidden")) {
+          renderInviteFriendsModal();
+        }
       },
-      (err) => {
-        console.warn("Participants listener error:", err);
-      }
+      (err) => console.warn("Participants listener error:", err)
     )
   );
 
@@ -1010,9 +1685,7 @@ function startRoomListeners(roomCode) {
         state.messages = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         renderMessages();
       },
-      (err) => {
-        console.warn("Messages listener error:", err);
-      }
+      (err) => console.warn("Messages listener error:", err)
     )
   );
 
@@ -1052,6 +1725,7 @@ function sendHeartbeatNow(roomCode = state.roomCode) {
     lastSeenAt: serverTimestamp(),
   });
   batch.commit().catch(() => {});
+  updateMyPresence(state.db, uid, roomCode);
 }
 
 function startHeartbeatAndSpeakingLoops(roomCode) {
@@ -1060,6 +1734,7 @@ function startHeartbeatAndSpeakingLoops(roomCode) {
     sendHeartbeatNow(roomCode);
   }, HEARTBEAT_INTERVAL_MS);
 
+  // Snappy 120ms speaking loop — bright pulsing ring strictly on .avatar ONLY
   clearInterval(state.speakingTimer);
   state.speakingTimer = setInterval(() => {
     if (!state.voiceEngine) return;
@@ -1069,13 +1744,10 @@ function startHeartbeatAndSpeakingLoops(roomCode) {
       if (isSpk) next.add(uid);
     }
     state.speakingUids = next;
-    // Toggle speaking rings in-place without rebuilding range sliders
     document.querySelectorAll("[data-participant-card]").forEach((card) => {
       const uid = card.dataset.participantCard;
-      const speaking = next.has(uid);
-      card.classList.toggle("speaking", speaking);
       const av = card.querySelector(".avatar");
-      if (av) av.classList.toggle("speaking", speaking);
+      if (av) av.classList.toggle("speaking", next.has(uid));
     });
     const audioModal = $("modal-audio-settings");
     if (audioModal && !audioModal.classList.contains("hidden")) {
@@ -1089,7 +1761,7 @@ function startHeartbeatAndSpeakingLoops(roomCode) {
         dbg.textContent = state.voiceEngine.getCompactDebugText();
       }
     }
-  }, 220);
+  }, 120);
 }
 
 function sendSignal(roomCode, toUid, kind, extra = {}) {
@@ -1117,7 +1789,7 @@ function sendSignal(roomCode, toUid, kind, extra = {}) {
 function sendSystemMessage(roomCode, uid, senderName, text) {
   setDoc(doc(collection(state.db, "rooms", roomCode, "messages")), {
     senderId: uid,
-    senderName: sanitizeNickname(senderName) || "Система",
+    senderName: sanitizeDisplayName(senderName) || "Система",
     text: String(text || "").slice(0, 500),
     kind: "system",
     createdAt: serverTimestamp(),
@@ -1135,13 +1807,13 @@ async function sendChatMessage(event) {
   try {
     await setDoc(doc(collection(state.db, "rooms", state.roomCode, "messages")), {
       senderId: state.user.uid,
-      senderName: state.profile.nickname || "Участник",
+      senderName: state.profile?.displayName || "Участник",
       text,
       kind: "chat",
       createdAt: serverTimestamp(),
     });
     input.value = "";
-  } catch (err) {
+  } catch (_) {
     setBanner("room-error-banner", "Не удалось отправить сообщение.");
   } finally {
     btn.disabled = false;
@@ -1221,7 +1893,7 @@ function updateRoomStatusUI() {
   if (pill) pill.classList.toggle("mint", pillMint);
 }
 
-// --- WAKE LOCK (AUTOMATICALLY KEEP SCREEN ON IN ROOM) ---
+// --- WAKE LOCK ---
 function isWakeLockSupported() {
   return Boolean(navigator.wakeLock && typeof navigator.wakeLock.request === "function");
 }
@@ -1254,13 +1926,11 @@ async function releaseWakeLock() {
   if (sentinel) {
     try {
       await sentinel.release();
-    } catch (_) {
-      // ignore release errors
-    }
+    } catch (_) {}
   }
 }
 
-// --- AUDIO DEVICES, HEADPHONES & MINIMAL STATUS UI ---
+// --- AUDIO DEVICES, SIMPLIFIED MIC LIST & STATUS UI ---
 function updateAudioHealthUI() {
   const el = $("audio-health-text");
   const dot = $("audio-health-dot");
@@ -1306,17 +1976,7 @@ function updateAudioSettingsButtonUI() {
 }
 
 function makeDeviceIconSvg(isHeadset, isOutput) {
-  const svgNS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("width", "17");
-  svg.setAttribute("height", "17");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
+  const { svgNS, svg } = makeSvgIcon(17, 17, 2);
   svg.style.flexShrink = "0";
   if (isHeadset) {
     const p1 = document.createElementNS(svgNS, "path");
@@ -1340,27 +2000,14 @@ function makeDeviceIconSvg(isHeadset, isOutput) {
     p2.setAttribute("d", "M19 10v2a7 7 0 0 1-14 0v-2");
     svg.appendChild(p2);
     const l1 = document.createElementNS(svgNS, "line");
-    l1.setAttribute("x1", "12");
-    l1.setAttribute("y1", "19");
-    l1.setAttribute("x2", "12");
-    l1.setAttribute("y2", "23");
+    l1.setAttribute("x1", "12"); l1.setAttribute("y1", "19"); l1.setAttribute("x2", "12"); l1.setAttribute("y2", "23");
     svg.appendChild(l1);
   }
   return svg;
 }
 
 function makeCheckSvg() {
-  const svgNS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("width", "11");
-  svg.setAttribute("height", "11");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "3.4");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
+  const { svgNS, svg } = makeSvgIcon(11, 11, 3.4);
   const poly = document.createElementNS(svgNS, "polyline");
   poly.setAttribute("points", "20 6 9 17 4 12");
   svg.appendChild(poly);
@@ -1392,9 +2039,7 @@ function createDeviceCard({ label, isSelected, isHeadset, isOutput, onSelect }) 
 
   const check = document.createElement("span");
   check.className = "device-check";
-  if (isSelected) {
-    check.appendChild(makeCheckSvg());
-  }
+  if (isSelected) check.appendChild(makeCheckSvg());
 
   btn.appendChild(left);
   btn.appendChild(check);
@@ -1428,7 +2073,6 @@ function renderAudioDevicesUI() {
     return;
   }
 
-  // Output devices (only shown when browser supports manual switching)
   if (info.outputSelectionSupported && info.outputs.length > 0) {
     outSection.classList.remove("hidden");
     const hasDefaultOut = info.outputs.some((d) => d.deviceId === "default");
@@ -1471,7 +2115,6 @@ function renderAudioDevicesUI() {
         : "Наушники и защита фона работают автоматически";
   }
 
-  // Input devices (Microphones)
   if (!info.inputs.length) {
     const empty = document.createElement("p");
     empty.className = "hint-text";
@@ -1535,7 +2178,6 @@ function buildSimpleInputOptions(info) {
       d.deviceId !== "communications"
   );
 
-  // Pick the real built-in mic ID when switching OFF Bluetooth on Android Chrome
   const concreteSpeaker = builtins.find((d) => /speakerphone|built[- ]?in|internal/i.test(d.label || ""));
   const concreteEarpiece = builtins.find(
     (d) => d.deviceId !== "default" && d.deviceId !== "communications"
@@ -1563,7 +2205,6 @@ function buildSimpleInputOptions(info) {
     },
   ];
 
-  // Keep unique headsets (usually just 1: Bluetooth-гарнитура)
   const seenLabels = new Set();
   for (const h of headsets) {
     const label = formatHeadsetLabel(h.label);
@@ -1596,9 +2237,7 @@ async function triggerAudioRecovery(reason = "manual", forceIceRestart = true) {
   if (!forceIceRestart && now - state.lastRecoveryAt < 1500) return;
   state.lastRecoveryAt = now;
 
-  if (forceIceRestart) {
-    showToast("Восстанавливаем звук…");
-  }
+  if (forceIceRestart) showToast("Восстанавливаем звук…");
   const ok = await state.voiceEngine.recoverAudio(reason, {
     forceIceRestart,
     forceRebind: true,
@@ -1612,6 +2251,7 @@ async function triggerAudioRecovery(reason = "manual", forceIceRestart = true) {
   }
 }
 
+// --- VOICE EFFECTS ---
 function renderVoiceEffectsGrid() {
   const grid = $("voice-fx-grid");
   if (!grid) return;
@@ -1672,6 +2312,7 @@ function updateVoiceEffectUI() {
   });
 }
 
+// --- PARTICIPANTS (PULSING GLOW STRICTLY ON AVATAR ONLY) ---
 function renderParticipants() {
   const list = $("participants-list");
   list.replaceChildren();
@@ -1681,7 +2322,7 @@ function renderParticipants() {
     const isSelf = p.userId === myUid;
     const isSpeaking = state.speakingUids.has(p.userId);
     const card = document.createElement("div");
-    card.className = `participant-card${isSpeaking ? " speaking" : ""}`;
+    card.className = "participant-card";
     card.dataset.participantCard = p.userId;
 
     const top = document.createElement("div");
@@ -1700,7 +2341,7 @@ function renderParticipants() {
 
     if (p.host) {
       const hostPill = document.createElement("span");
-      hostPill.className = "pill pill-violet";
+      hostPill.className = "pill pill-accent";
       hostPill.textContent = "Создатель";
       nameRow.appendChild(hostPill);
     }
@@ -1758,6 +2399,7 @@ function renderParticipants() {
   }
 }
 
+// --- TELEGRAM CHAT BUBBLES ---
 function renderMessages() {
   const list = $("messages-list");
   list.replaceChildren();
@@ -1774,7 +2416,7 @@ function renderMessages() {
     title.textContent = "Сообщений пока нет";
     const sub = document.createElement("span");
     sub.className = "hint-text";
-    sub.textContent = "Напишите привет друзьям или отправьте ссылку-приглашение.";
+    sub.textContent = "Напишите друзьям или позовите их кнопкой «Пригласить».";
     empty.appendChild(art);
     empty.appendChild(title);
     empty.appendChild(sub);
@@ -1795,34 +2437,33 @@ function renderMessages() {
     const mine = msg.senderId === myUid;
     const bubble = document.createElement("div");
     bubble.className = `msg-bubble${mine ? " mine" : ""}`;
-    const head = document.createElement("div");
-    head.className = "msg-head";
-    const sender = document.createElement("span");
-    sender.className = "msg-sender";
-    sender.textContent = mine ? `${msg.senderName || "Вы"} (вы)` : msg.senderName || "Участник";
-    head.appendChild(sender);
+
+    if (!mine) {
+      const sender = document.createElement("div");
+      sender.className = "msg-sender";
+      sender.textContent = msg.senderName || "Участник";
+      bubble.appendChild(sender);
+    }
+
+    const bodyRow = document.createElement("div");
+    bodyRow.className = "msg-body-row";
+
+    const text = document.createElement("span");
+    text.className = "msg-text";
+    text.textContent = msg.text || "";
+    bodyRow.appendChild(text);
+
     if (timeLabel) {
       const time = document.createElement("span");
       time.className = "msg-time";
       time.textContent = timeLabel;
-      head.appendChild(time);
+      bodyRow.appendChild(time);
     }
-    bubble.appendChild(head);
 
-    const text = document.createElement("div");
-    text.className = "msg-text";
-    text.textContent = msg.text || "";
-    bubble.appendChild(text);
+    bubble.appendChild(bodyRow);
     list.appendChild(bubble);
   }
   list.scrollTop = list.scrollHeight;
-}
-
-function getInviteLink() {
-  const url = new URL(window.location.href);
-  url.search = state.roomCode ? `?room=${encodeURIComponent(state.roomCode)}` : "";
-  url.hash = "";
-  return url.toString();
 }
 
 async function copyText(text, successMsg) {
@@ -1844,9 +2485,11 @@ async function copyText(text, successMsg) {
   }
 }
 
-async function copyInviteLink() {
-  if (!state.roomCode) return;
-  await copyText(getInviteLink(), "Ссылка на комнату скопирована");
+function getOptionalProfileLink() {
+  const url = new URL(window.location.href);
+  url.search = state.user?.uid ? `?friend=${encodeURIComponent(state.user.uid)}` : "";
+  url.hash = "";
+  return url.toString();
 }
 
 function setActiveTab(tab) {
@@ -1862,7 +2505,6 @@ function setActiveTab(tab) {
 function setBusy(busy) {
   state.isBusy = busy;
   $("btn-create-room").disabled = busy;
-  $("btn-join-room").disabled = busy;
 }
 
 function showClosedModal(reason) {
@@ -1881,6 +2523,7 @@ function cleanupRoomLocalOnly() {
   state.speakingTimer = null;
   state.speakingUids.clear();
   state.handledSignalIds.clear();
+  state.invitedRecently.clear();
   if (state.voiceEngine) {
     state.voiceEngine.shutdown();
     state.voiceEngine = null;
@@ -1898,13 +2541,14 @@ function cleanupRoomLocalOnly() {
   releaseWakeLock();
   $("modal-voice-fx")?.classList.add("hidden");
   $("modal-audio-settings")?.classList.add("hidden");
+  $("modal-invite-friends")?.classList.add("hidden");
   updateAudioHealthUI();
   updateAudioSettingsButtonUI();
   const monToggle = $("toggle-voice-monitor");
   if (monToggle) monToggle.checked = false;
-  const url = new URL(window.location.href);
-  url.searchParams.delete("room");
-  window.history.replaceState({}, "", url.toString());
+  if (state.user && state.profile) {
+    updateMyPresence(state.db, state.user.uid, "");
+  }
 }
 
 async function leaveRoomCleanly() {
@@ -1913,7 +2557,7 @@ async function leaveRoomCleanly() {
   const roomCode = state.roomCode;
   const uid = state.user?.uid;
   const peerUids = state.participants.map((p) => p.userId).filter((u) => u && u !== uid);
-  const displayName = state.profile.nickname || "Участник";
+  const displayName = state.profile?.displayName || "Участник";
 
   cleanupRoomLocalOnly();
   $("modal-leave").classList.add("hidden");
@@ -1925,13 +2569,12 @@ async function leaveRoomCleanly() {
     return;
   }
 
-  // Best-effort bye signals + system message + atomic removal from memberUids
   try {
     peerUids.forEach((peerUid) => sendSignal(roomCode, peerUid, "bye"));
     await setDoc(doc(collection(state.db, "rooms", roomCode, "messages")), {
       senderId: uid,
       senderName: displayName,
-      text: `${displayName} вышел из комнаты.`,
+      text: `${displayName} вышел из чата.`,
       kind: "system",
       createdAt: serverTimestamp(),
     }).catch(() => {});
@@ -1959,63 +2602,136 @@ async function leaveRoomCleanly() {
   }
 }
 
+function wireBackdropClose(modalId) {
+  const modal = $(modalId);
+  if (!modal) return;
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) modal.classList.add("hidden");
+  });
+}
+
+function closeTopmostModal() {
+  const order = [
+    "modal-audio-settings",
+    "modal-voice-fx",
+    "modal-invite-friends",
+    "modal-add-friend",
+    "modal-edit-profile",
+    "modal-remove-friend",
+    "modal-leave",
+  ];
+  for (const id of order) {
+    const el = $(id);
+    if (el && !el.classList.contains("hidden")) {
+      el.classList.add("hidden");
+      return true;
+    }
+  }
+  return false;
+}
+
 function wireEvents() {
+  // Auth
   $("btn-google-signin").addEventListener("click", handleSignIn);
   $("btn-copy-site-link").addEventListener("click", () => {
-    copyText(window.location.href, "Ссылка скопирована — вставьте её в Safari");
+    copyText(window.location.href, "Ссылка скопирована — вставьте её в браузер");
   });
   $("btn-sign-out").addEventListener("click", handleSignOut);
 
-  $("btn-pick-avatar").addEventListener("click", () => $("avatar-file-input").click());
-  $("avatar-file-input").addEventListener("change", (e) => {
+  // Onboarding
+  $("input-onboarding-name").addEventListener("input", renderOnboardingAvatarUI);
+  $("btn-onboarding-pick-avatar").addEventListener("click", () => $("onboarding-avatar-input").click());
+  $("onboarding-avatar-input").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    handleAvatarFile(file);
+    if (!file) return;
+    try {
+      state.draftAvatarOnboarding = await compressAvatarFile(file);
+      renderOnboardingAvatarUI();
+      showToast("Фото добавлено");
+    } catch (err) {
+      setBanner("onboarding-error", err?.message || "Не удалось обработать изображение.");
+    }
   });
-  $("btn-remove-avatar").addEventListener("click", () => {
-    state.profile.avatarBase64 = null;
-    saveLocalProfile(state.profile);
-    renderProfileUI();
-    showToast("Аватар удалён");
+  $("btn-onboarding-remove-avatar").addEventListener("click", () => {
+    state.draftAvatarOnboarding = "";
+    renderOnboardingAvatarUI();
+  });
+  $("onboarding-form").addEventListener("submit", handleOnboardingSubmit);
+
+  // Home Topbar & FAB
+  $("btn-open-profile").addEventListener("click", openEditProfileModal);
+  $("btn-copy-my-tag").addEventListener("click", () => {
+    const tag = formatFullHandle(state.profile);
+    if (tag) copyText(tag, `Скопирован тег: ${tag}`);
+  });
+  $("btn-open-add-friend").addEventListener("click", openAddFriendModal);
+  $("btn-empty-add-friend").addEventListener("click", openAddFriendModal);
+  $("btn-create-room").addEventListener("click", createRoom);
+
+  // Add Friend Modal
+  $("btn-close-add-friend").addEventListener("click", () => $("modal-add-friend").classList.add("hidden"));
+  wireBackdropClose("modal-add-friend");
+  $("add-friend-form").addEventListener("submit", handleFriendSearch);
+  $("btn-copy-profile-link").addEventListener("click", () => {
+    copyText(getOptionalProfileLink(), "Необязательная ссылка скопирована");
   });
 
-  $("input-nickname").addEventListener("input", (e) => {
-    state.profile.nickname = sanitizeNickname(e.target.value);
-    saveLocalProfile(state.profile);
-    const av = $("profile-avatar-preview");
-    if (av && !state.profile.avatarBase64) {
-      av.replaceWith(
-        Object.assign(
-          buildAvatarElement(state.profile.nickname || "?", state.profile.avatarColorIndex, null, "avatar-lg"),
-          { id: "profile-avatar-preview" }
-        )
-      );
+  // Edit Profile Modal
+  $("btn-close-profile").addEventListener("click", () => $("modal-edit-profile").classList.add("hidden"));
+  wireBackdropClose("modal-edit-profile");
+  $("input-nickname").addEventListener("input", renderEditProfileAvatarUI);
+  $("btn-pick-avatar").addEventListener("click", () => $("avatar-file-input").click());
+  $("avatar-file-input").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      state.draftAvatarEdit = await compressAvatarFile(file);
+      renderEditProfileAvatarUI();
+      showToast("Фото обновлено — нажмите «Сохранить»");
+    } catch (err) {
+      setBanner("edit-profile-error", err?.message || "Не удалось обработать изображение.");
+    }
+  });
+  $("btn-remove-avatar").addEventListener("click", () => {
+    state.draftAvatarEdit = "";
+    renderEditProfileAvatarUI();
+  });
+  $("edit-profile-form").addEventListener("submit", handleEditProfileSubmit);
+
+  // Remove Friend Confirm
+  wireBackdropClose("modal-remove-friend");
+  $("btn-cancel-remove-friend").addEventListener("click", () => {
+    state.pendingRemoveFriend = null;
+    $("modal-remove-friend").classList.add("hidden");
+  });
+  $("btn-confirm-remove-friend").addEventListener("click", async () => {
+    const target = state.pendingRemoveFriend;
+    state.pendingRemoveFriend = null;
+    $("modal-remove-friend").classList.add("hidden");
+    if (!target || !state.user) return;
+    try {
+      await removeFriend(state.db, state.user.uid, target.uid);
+      showToast(`${target.displayName} удалён из друзей`);
+    } catch (err) {
+      setBanner("home-error", mapFirestoreError(err));
     }
   });
 
-  $("input-room-code").addEventListener("input", (e) => {
-    e.target.value = normalizeRoomCode(e.target.value);
-  });
-  $("input-room-code").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") joinRoom();
-  });
+  // Invite Friends Sheet (inside Room)
+  $("btn-open-invite").addEventListener("click", openInviteFriendsModal);
+  $("btn-close-invite").addEventListener("click", () => $("modal-invite-friends").classList.add("hidden"));
+  wireBackdropClose("modal-invite-friends");
 
-  $("btn-create-room").addEventListener("click", createRoom);
-  $("btn-join-room").addEventListener("click", joinRoom);
-
-  $("btn-copy-code").addEventListener("click", () => {
-    if (state.roomCode) copyText(state.roomCode, `Код комнаты скопирован: ${state.roomCode}`);
-  });
-  $("btn-copy-link").addEventListener("click", copyInviteLink);
+  // Voice FX
   $("btn-voice-fx").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
     renderVoiceEffectsGrid();
     $("modal-voice-fx").classList.remove("hidden");
   });
   $("btn-close-fx").addEventListener("click", () => $("modal-voice-fx").classList.add("hidden"));
-  $("modal-voice-fx").addEventListener("click", (e) => {
-    if (e.target === $("modal-voice-fx")) $("modal-voice-fx").classList.add("hidden");
-  });
+  wireBackdropClose("modal-voice-fx");
   $("toggle-voice-monitor").addEventListener("change", (e) => {
     state.voiceMonitor = Boolean(e.target.checked);
     state.voiceEngine?.setVoiceMonitor(state.voiceMonitor);
@@ -2024,6 +2740,7 @@ function wireEvents() {
     }
   });
 
+  // Audio Settings Sheet
   $("btn-audio-settings").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
     updateAudioHealthUI();
@@ -2036,18 +2753,18 @@ function wireEvents() {
     refreshAudioDevices();
   });
   $("btn-close-audio").addEventListener("click", () => $("modal-audio-settings").classList.add("hidden"));
-  $("modal-audio-settings").addEventListener("click", (e) => {
-    if (e.target === $("modal-audio-settings")) $("modal-audio-settings").classList.add("hidden");
-  });
+  wireBackdropClose("modal-audio-settings");
   $("btn-recover-audio").addEventListener("click", async () => {
     await triggerAudioRecovery("manual", true);
     await refreshAudioDevices();
   });
 
+  // Room Tabs & Chat
   $("tab-participants").addEventListener("click", () => setActiveTab("participants"));
   $("tab-chat").addEventListener("click", () => setActiveTab("chat"));
   $("chat-form").addEventListener("submit", sendChatMessage);
 
+  // Room Mic & Leave
   $("btn-toggle-mic").addEventListener("click", async () => {
     if (!state.voiceEngine) return;
     state.voiceEngine.unlockAudio();
@@ -2077,6 +2794,7 @@ function wireEvents() {
   });
 
   $("btn-leave-room").addEventListener("click", () => $("modal-leave").classList.remove("hidden"));
+  wireBackdropClose("modal-leave");
   $("btn-cancel-leave").addEventListener("click", () => $("modal-leave").classList.add("hidden"));
   $("btn-confirm-leave").addEventListener("click", leaveRoomCleanly);
   $("btn-closed-ok").addEventListener("click", () => {
@@ -2085,7 +2803,10 @@ function wireEvents() {
     showScreen("home");
   });
 
-  // Unlock Safari/mobile audio on any first tap while in room
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeTopmostModal();
+  });
+
   document.addEventListener(
     "touchend",
     () => {
@@ -2096,15 +2817,16 @@ function wireEvents() {
     { passive: true }
   );
 
-  // Automatic background / screen-off / network recovery.
-  // NOTE: Do NOT hook window.focus because it fires when closing mic permission popups
-  // and would interrupt initial WebRTC negotiation!
+  // Automatic background / screen-off / network handover recovery
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       state.wasHidden = true;
       return;
     }
-    if (!state.roomCode || !state.voiceEngine) return;
+    if (!state.roomCode || !state.voiceEngine) {
+      if (state.user && state.profile) updateMyPresence(state.db, state.user.uid, "");
+      return;
+    }
     requestWakeLock();
     if (state.wasHidden) {
       state.wasHidden = false;
@@ -2136,7 +2858,6 @@ function wireEvents() {
     });
   }
 
-  // Do NOT tear down WebRTC when page is simply backgrounded or cached in BFCache
   window.addEventListener("pagehide", (event) => {
     if (!event.persisted && state.roomCode && state.user) {
       state.voiceEngine?.shutdown();

@@ -5,6 +5,7 @@ on:
     paths:
       - "web/**"
       - "firebase.json"
+      - "firestore.rules"
       - ".github/workflows/deploy-firebase-hosting.yml"
   workflow_dispatch:
 
@@ -73,6 +74,18 @@ jobs:
             if (parsed.googleClientId) finalConfig.googleClientId = parsed.googleClientId;
             fs.writeFileSync("web/config.js", "window.VOICE_ROOM_CONFIG = " + JSON.stringify(finalConfig, null, 2) + ";\n");
           '
+
+      - name: Deploy Firestore security rules
+        if: steps.check_secret.outputs.configured == 'true'
+        continue-on-error: true
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          TMP_SA="$(mktemp)"
+          printf '%s' "$SA" > "$TMP_SA"
+          export GOOGLE_APPLICATION_CREDENTIALS="$TMP_SA"
+          npx --yes firebase-tools@13 deploy --only firestore:rules --project gen-lang-client-0528445471 --non-interactive || echo "::warning::Could not auto-deploy firestore.rules with current service account permissions."
+          rm -f "$TMP_SA"
 
       - name: Deploy to Firebase Hosting (live)
         if: steps.check_secret.outputs.configured == 'true'

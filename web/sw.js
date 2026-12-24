@@ -1,9 +1,10 @@
-const CACHE_NAME = "voice-room-web-v15";
+const CACHE_NAME = "voice-room-web-v16";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./friends.js",
   "./webrtc.js",
   "./voice-effects.js",
   "./icon.svg",
@@ -48,7 +49,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Always network-first with no-store so iOS Safari picks up auth/effect fixes immediately
+  // Always network-first with no-store so phones pick up updates immediately
   event.respondWith(
     fetch(req, { cache: "no-store" })
       .then((resp) => {
