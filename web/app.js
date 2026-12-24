@@ -297,6 +297,7 @@ const state = {
   auth: null,
   db: null,
   turnConfig: {},
+  hideIp: false,
   user: null,
   profile: null, // persisted profile from users/{uid}
   draftAvatarOnboarding: "",
@@ -460,6 +461,11 @@ function init() {
   }
 
   state.turnConfig = cfg.turn || {};
+  try {
+    state.hideIp = localStorage.getItem("voice_room_hide_ip_v1") === "1";
+  } catch (_) {
+    state.hideIp = false;
+  }
 
   // Redirect .web.app -> .firebaseapp.com so auth stays same-origin and matches OAuth redirect URI
   const currentHost = window.location.hostname.toLowerCase();
@@ -1908,6 +1914,7 @@ function prepareVoiceEngine(uid, roomCode = "") {
     myUid: uid,
     roomCode,
     turnConfig: state.turnConfig,
+    hideIp: state.hideIp,
     audioContainer: $("remote-audio-container"),
     onSendSignal: (toUid, kind, payload) => {
       if (!state.roomCode || !state.user) return;
@@ -3142,6 +3149,10 @@ function wireEvents() {
   // Audio Settings Sheet
   $("btn-audio-settings").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
+    const hideIpEl = $("toggle-hide-ip");
+    if (hideIpEl) {
+      hideIpEl.checked = Boolean(state.hideIp && state.voiceEngine?.isTurnConfigured);
+    }
     updateAudioHealthUI();
     renderAudioDevicesUI();
     const dbg = $("audio-debug-line");
@@ -3150,6 +3161,29 @@ function wireEvents() {
     }
     $("modal-audio-settings").classList.remove("hidden");
     refreshAudioDevices();
+  });
+  $("toggle-hide-ip")?.addEventListener("change", (e) => {
+    const wantsHide = Boolean(e.target.checked);
+    if (wantsHide && !state.voiceEngine?.isTurnConfigured) {
+      e.target.checked = false;
+      state.hideIp = false;
+      showToast("TURN не настроен — режим скрытия IP недоступен");
+      return;
+    }
+    state.hideIp = wantsHide;
+    try {
+      localStorage.setItem("voice_room_hide_ip_v1", wantsHide ? "1" : "0");
+    } catch (_) {}
+    state.voiceEngine?.setHideIp(wantsHide);
+    const dbg = $("audio-debug-line");
+    if (dbg && state.voiceEngine?.getCompactDebugText) {
+      dbg.textContent = state.voiceEngine.getCompactDebugText();
+    }
+    showToast(
+      wantsHide
+        ? "IP скрыт — весь звук идёт через TURN"
+        : "Обычный режим (экономия трафика TURN)"
+    );
   });
   $("btn-close-audio").addEventListener("click", () => $("modal-audio-settings").classList.add("hidden"));
   wireBackdropClose("modal-audio-settings");

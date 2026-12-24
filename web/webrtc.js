@@ -49,6 +49,7 @@ export class WebRtcVoiceEngine {
     myUid,
     roomCode,
     turnConfig,
+    hideIp = false,
     audioContainer,
     onSendSignal,
     onDiagnosticsChange,
@@ -60,6 +61,7 @@ export class WebRtcVoiceEngine {
     this.myUid = myUid;
     this.roomCode = roomCode || "";
     this.turnConfig = turnConfig || {};
+    this.hideIp = Boolean(hideIp);
     this.audioContainer = audioContainer;
     this.onSendSignal = onSendSignal;
     this.onDiagnosticsChange = onDiagnosticsChange;
@@ -125,6 +127,25 @@ export class WebRtcVoiceEngine {
         this.turnConfig?.username &&
         this.turnConfig?.credential
     );
+  }
+
+  get effectiveIceTransportPolicy() {
+    return this.hideIp && this.isTurnConfigured ? "relay" : "all";
+  }
+
+  setHideIp(enabled) {
+    const next = Boolean(enabled);
+    if (this.hideIp === next) return;
+    this.hideIp = next;
+    const activePeerUids = Array.from(this.peerConnections.keys());
+    if (activePeerUids.length === 0) {
+      this.publishDiagnostics();
+      return;
+    }
+    for (const remoteUid of activePeerUids) {
+      this.closePeer(remoteUid);
+    }
+    this.syncPeers(activePeerUids);
   }
 
   get isOutputSelectionSupported() {
@@ -1011,6 +1032,7 @@ export class WebRtcVoiceEngine {
 
     const pc = new RTCPeerConnection({
       iceServers: this.buildIceServers(),
+      iceTransportPolicy: this.effectiveIceTransportPolicy,
       iceCandidatePoolSize: 2,
       sdpSemantics: "unified-plan",
     });
@@ -1404,7 +1426,7 @@ export class WebRtcVoiceEngine {
         `ice:${pc.iceConnectionState}(${gState})${errCode} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
       );
     }
-    const base = `v16 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v20 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · relay:${this.effectiveIceTransportPolicy === "relay" ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
     const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
     const errPart = this.lastError ? ` · err:${this.lastError}` : "";
     return `${base}${peerPart}${errPart}`;

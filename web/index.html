@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=19" />
+  <link rel="stylesheet" href="./styles.css?v=20" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -626,12 +626,20 @@
         <div id="audio-input-list" class="device-list" role="radiogroup" aria-label="Выбор микрофона"></div>
       </div>
 
+      <label class="fx-monitor-row">
+        <div class="fx-monitor-copy">
+          <strong>Скрывать IP-адрес</strong>
+          <span class="hint-text">Весь звук идёт через TURN (тратит лимит трафика)</span>
+        </div>
+        <input id="toggle-hide-ip" type="checkbox" class="fx-switch" />
+      </label>
+
       <p id="audio-output-note" class="audio-auto-note"></p>
       <p id="audio-debug-line" class="audio-debug-line mono"></p>
     </div>
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=19"></script>
+  <script type="module" src="./app.js?v=20"></script>
 </body>
 </html>
