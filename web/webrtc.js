@@ -1492,7 +1492,7 @@ export class WebRtcVoiceEngine {
         : this.lastRouteInfo?.mode === "connecting"
         ? "..."
         : "-";
-    const base = `v23 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v24 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

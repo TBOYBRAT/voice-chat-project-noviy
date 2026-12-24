@@ -166,6 +166,16 @@ html, body {
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
+.loading-minimal {
+  gap: 12px;
+}
+.loading-caption {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
 /* Cards & Auth */
 .tg-card {
   width: 100%;
