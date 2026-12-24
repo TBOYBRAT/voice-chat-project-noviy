@@ -233,6 +233,23 @@ function makeVolumeSvg() {
   return svg;
 }
 
+function makePhoneSvg(size = 16) {
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(svgNS, "path");
+  p.setAttribute(
+    "d",
+    "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"
+  );
+  svg.appendChild(p);
+  return svg;
+}
+
 function makeTrashSvg() {
   const { svgNS, svg } = makeSvgIcon(17, 17, 2);
   const addPath = (d) => {
@@ -941,31 +958,28 @@ function renderInvites() {
 
     const joinBtn = document.createElement("button");
     joinBtn.type = "button";
-    joinBtn.className = "btn btn-mint btn-sm";
-    joinBtn.textContent = "Войти";
+    joinBtn.className = "btn btn-primary btn-xs";
+    joinBtn.textContent = "Принять";
     joinBtn.addEventListener("click", async () => {
+      joinBtn.disabled = true;
       const code = inv.roomCode;
       deleteRoomInvite(state.db, state.user.uid, inv.id);
       if (isValidRoomCode(code)) {
-        await joinRoomByCode(code);
+        await joinRoomByCode(code, inv.fromName || "Друг");
       }
     });
 
-    const hideBtn = document.createElement("button");
-    hideBtn.type = "button";
-    hideBtn.className = "icon-btn icon-btn-sm";
-    hideBtn.setAttribute("aria-label", "Скрыть приглашение");
-    const { svgNS, svg } = makeSvgIcon(17, 17, 2);
-    const l1 = document.createElementNS(svgNS, "line");
-    l1.setAttribute("x1", "18"); l1.setAttribute("y1", "6"); l1.setAttribute("x2", "6"); l1.setAttribute("y2", "18");
-    const l2 = document.createElementNS(svgNS, "line");
-    l2.setAttribute("x1", "6"); l2.setAttribute("y1", "6"); l2.setAttribute("x2", "18"); l2.setAttribute("y2", "18");
-    svg.appendChild(l1); svg.appendChild(l2);
-    hideBtn.appendChild(svg);
-    hideBtn.addEventListener("click", () => deleteRoomInvite(state.db, state.user.uid, inv.id));
+    const declineBtn = document.createElement("button");
+    declineBtn.type = "button";
+    declineBtn.className = "btn btn-danger-soft btn-xs";
+    declineBtn.textContent = "Отклонить";
+    declineBtn.addEventListener("click", () => {
+      deleteRoomInvite(state.db, state.user.uid, inv.id);
+      showToast("Вызов отклонён");
+    });
 
     actions.appendChild(joinBtn);
-    actions.appendChild(hideBtn);
+    actions.appendChild(declineBtn);
 
     row.appendChild(avWrap);
     row.appendChild(main);
@@ -1241,6 +1255,22 @@ function renderFriends() {
       actions.appendChild(joinBtn);
     }
 
+    const callBtn = document.createElement("button");
+    callBtn.type = "button";
+    callBtn.className = "btn-friend-call";
+    callBtn.title = f.inRoom ? `Подключиться к ${f.displayName}` : `Позвонить ${f.displayName}`;
+    callBtn.setAttribute("aria-label", f.inRoom ? `Подключиться к ${f.displayName}` : `Позвонить ${f.displayName}`);
+    callBtn.appendChild(makePhoneSvg(16));
+    callBtn.addEventListener("click", async () => {
+      if (state.isBusy) return;
+      if (f.inRoom && f.activeRoomCode) {
+        await joinRoomByCode(f.activeRoomCode, f.displayName);
+      } else {
+        await createRoom(f);
+      }
+    });
+    actions.appendChild(callBtn);
+
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "icon-btn icon-btn-sm icon-btn-danger";
@@ -1342,13 +1372,24 @@ function renderRoomsTab() {
     actions.className = "tg-row-actions";
     const joinBtn = document.createElement("button");
     joinBtn.type = "button";
-    joinBtn.className = "btn btn-mint btn-sm";
-    joinBtn.textContent = "Войти";
+    joinBtn.className = rm.invited ? "btn btn-primary btn-xs" : "btn btn-mint btn-sm";
+    joinBtn.textContent = rm.invited ? "Принять" : "Войти";
     joinBtn.addEventListener("click", async () => {
       if (rm.inviteId) deleteRoomInvite(state.db, state.user.uid, rm.inviteId);
       await joinRoomByCode(rm.roomCode, rm.hostName);
     });
     actions.appendChild(joinBtn);
+    if (rm.invited && rm.inviteId) {
+      const declineBtn = document.createElement("button");
+      declineBtn.type = "button";
+      declineBtn.className = "btn btn-danger-soft btn-xs";
+      declineBtn.textContent = "Отклонить";
+      declineBtn.addEventListener("click", () => {
+        deleteRoomInvite(state.db, state.user.uid, rm.inviteId);
+        showToast("Вызов отклонён");
+      });
+      actions.appendChild(declineBtn);
+    }
 
     row.appendChild(avWrap);
     row.appendChild(main);
@@ -1695,8 +1736,9 @@ async function handleSignOut() {
 }
 
 // --- ROOM OPERATIONS (NO ROOM CODES SHOWN IN UI) ---
-async function createRoom() {
+async function createRoom(inviteFriend = null) {
   if (state.isBusy || !state.user || !state.profile) return;
+  const targetFriend = inviteFriend && inviteFriend.uid ? inviteFriend : null;
   const nickname = state.profile.displayName;
   setBanner("home-error", "");
   setBusy(true);
@@ -1750,10 +1792,24 @@ async function createRoom() {
     batch.set(partRef, participantPayload);
     await batch.commit();
 
-    sendSystemMessage(roomCode, uid, nickname, "Голосовой чат создан. Нажмите «Пригласить», чтобы позвать друзей.");
-    state.callStartedAt = Date.now();
-    state.currentCallMeta = { direction: "started", label: "Голосовой чат" };
-    enterRoomScreen(roomCode, engine);
+    if (targetFriend) {
+      sendSystemMessage(roomCode, uid, nickname, `Вызов отправлен: ${targetFriend.displayName}. Ожидание ответа…`);
+      state.callStartedAt = Date.now();
+      state.currentCallMeta = { direction: "outgoing", label: targetFriend.displayName };
+      enterRoomScreen(roomCode, engine);
+      try {
+        await sendRoomInvite(state.db, state.profile, targetFriend.uid, roomCode);
+        state.invitedRecently.add(targetFriend.uid);
+        showToast(`Звоним ${targetFriend.displayName}…`);
+      } catch (invErr) {
+        showToast(`Не удалось отправить вызов: ${mapFirestoreError(invErr)}`);
+      }
+    } else {
+      sendSystemMessage(roomCode, uid, nickname, "Голосовой чат создан. Нажмите «Пригласить», чтобы позвать друзей.");
+      state.callStartedAt = Date.now();
+      state.currentCallMeta = { direction: "started", label: "Голосовой чат" };
+      enterRoomScreen(roomCode, engine);
+    }
   } catch (err) {
     engine.shutdown();
     setBanner("home-error", mapFirestoreError(err));

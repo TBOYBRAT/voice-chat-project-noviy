@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
-  <meta name="theme-color" content="#17212B" />
+  <meta name="theme-color" content="#1C1C1C" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Voice Room" />
-  <title>Voice Room — Голосовые звонки</title>
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <meta name="apple-mobile-web-app-title" content="tboycall" />
+  <title>tboycall — Голосовые звонки</title>
+  <link rel="icon" type="image/png" href="./assets/favicon-64.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=21" />
+  <link rel="stylesheet" href="./styles.css?v=22" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -26,9 +26,9 @@
   <!-- Loading -->
   <main id="screen-loading" class="screen screen-center">
     <div class="tg-card tg-card-narrow center-col">
-      <img src="./icon.svg" alt="Voice Room" class="logo-lg" />
+      <img src="./assets/icon-tboycall-192.png" alt="tboycall" class="logo-lg" />
       <div class="spinner" aria-hidden="true"></div>
-      <p class="muted">Загрузка Voice Room…</p>
+      <p class="muted">Загрузка tboycall…</p>
     </div>
   </main>
 
@@ -36,9 +36,9 @@
   <main id="screen-config-error" class="screen screen-center hidden">
     <div class="tg-card tg-card-narrow">
       <div class="brand-row">
-        <img src="./icon.svg" alt="Voice Room" class="logo-md" />
+        <img src="./assets/icon-tboycall-192.png" alt="tboycall" class="logo-md" />
         <div>
-          <h1 class="title-lg">Voice Room</h1>
+          <h1 class="title-lg">tboycall</h1>
           <p class="subtitle-sm">Требуется разовая настройка Firebase</p>
         </div>
       </div>
@@ -65,9 +65,9 @@
 
         <div class="auth-body">
           <div class="brand-row auth-brand">
-            <img src="./icon.svg" alt="Voice Room" class="logo-md" />
+            <img src="./assets/icon-tboycall-192.png" alt="tboycall" class="logo-md" />
             <div class="brand-text">
-              <h1 class="title-xl ellipsis">Voice Room</h1>
+              <h1 class="title-xl ellipsis">tboycall</h1>
               <p class="subtitle-sm ellipsis">Голосовые чаты с друзьями</p>
             </div>
           </div>
@@ -640,6 +640,6 @@
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=21"></script>
+  <script type="module" src="./app.js?v=22"></script>
 </body>
 </html>

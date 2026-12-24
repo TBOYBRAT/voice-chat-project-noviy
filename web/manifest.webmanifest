@@ -1,20 +1,32 @@
 {
-  "name": "Voice Room",
-  "short_name": "Voice Room",
-  "description": "Приватные голосовые комнаты до 10 участников — совместимы с Android, iPhone и ПК.",
+  "name": "tboycall",
+  "short_name": "tboycall",
+  "description": "Приватные голосовые звонки с друзьями — Android, iPhone и ПК.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0D1117",
-  "theme_color": "#0D1117",
+  "background_color": "#1C1C1C",
+  "theme_color": "#1C1C1C",
   "lang": "ru",
   "icons": [
     {
-      "src": "./icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "./assets/icon-tboycall-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-tboycall-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-tboycall-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
