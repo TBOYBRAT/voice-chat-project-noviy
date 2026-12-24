@@ -1480,24 +1480,16 @@ function renderAudioDevicesUI() {
     return;
   }
 
-  const hasDefaultIn = info.inputs.some((d) => d.deviceId === "default");
-  const inItems = hasDefaultIn
-    ? info.inputs
-    : [{ deviceId: "", label: "Авто (по умолчанию)", isHeadset: false }, ...info.inputs];
-
-  for (const dev of inItems) {
-    const selected =
-      dev.deviceId === info.selectedInputId ||
-      (!info.selectedInputId && (dev.deviceId === "" || dev.deviceId === "default"));
+  const simpleInputs = buildSimpleInputOptions(info);
+  for (const dev of simpleInputs) {
     inList.appendChild(
       createDeviceCard({
         label: dev.label,
-        isSelected: selected,
+        isSelected: dev.isSelected,
         isHeadset: dev.isHeadset,
         isOutput: false,
         onSelect: async () => {
-          const targetId = dev.deviceId === "default" ? "" : dev.deviceId;
-          const ok = await state.voiceEngine?.setInputDevice(targetId);
+          const ok = await state.voiceEngine?.setInputDevice(dev.targetId);
           $("room-mic-banner").classList.toggle("hidden", Boolean(state.voiceEngine?.hasMicPermission));
           updateMicControlsUI();
           updateAudioStateInFirestore();
@@ -1507,6 +1499,95 @@ function renderAudioDevicesUI() {
       })
     );
   }
+}
+
+function formatHeadsetLabel(rawLabel) {
+  const label = String(rawLabel || "").trim();
+  if (/^bluetooth(\s+headset|\s+mic|\s+audio)?$/i.test(label) || /блютуз/i.test(label)) {
+    return "Bluetooth-гарнитура";
+  }
+  if (/\bbluetooth\b/i.test(label)) return "Bluetooth-гарнитура";
+  if (/\b(usb|wired)\b/i.test(label)) return "USB-гарнитура";
+  return label || "Гарнитура";
+}
+
+function buildSimpleInputOptions(info) {
+  const inputs = Array.isArray(info.inputs) ? info.inputs : [];
+  const activeId = info.activeInputId || info.selectedInputId || "";
+  const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "");
+
+  const headsets = inputs.filter(
+    (d) => d.isHeadset && d.deviceId !== "default" && d.deviceId !== "communications"
+  );
+  const builtins = inputs.filter(
+    (d) =>
+      !d.isHeadset &&
+      (d.isBuiltin ||
+        d.deviceId === "default" ||
+        d.deviceId === "communications" ||
+        /\b(earpiece|speakerphone|built[- ]?in|internal)\b/i.test(d.label || ""))
+  );
+  const others = inputs.filter(
+    (d) =>
+      !headsets.includes(d) &&
+      !builtins.includes(d) &&
+      d.deviceId !== "default" &&
+      d.deviceId !== "communications"
+  );
+
+  // Pick the real built-in mic ID when switching OFF Bluetooth on Android Chrome
+  const concreteSpeaker = builtins.find((d) => /speakerphone|built[- ]?in|internal/i.test(d.label || ""));
+  const concreteEarpiece = builtins.find(
+    (d) => d.deviceId !== "default" && d.deviceId !== "communications"
+  );
+  const phoneTargetId =
+    headsets.length > 0 && concreteSpeaker
+      ? concreteSpeaker.deviceId
+      : headsets.length > 0 && concreteEarpiece
+        ? concreteEarpiece.deviceId
+        : "";
+
+  const builtinIds = new Set(builtins.map((d) => d.deviceId));
+  const headsetSelected = headsets.some((d) => d.deviceId === activeId);
+  const otherSelected = others.some((d) => d.deviceId === activeId);
+
+  const options = [
+    {
+      targetId: phoneTargetId,
+      label: isMobile ? "Микрофон телефона" : "Встроенный микрофон",
+      isHeadset: false,
+      isSelected:
+        !headsetSelected &&
+        !otherSelected &&
+        (!activeId || activeId === "default" || builtinIds.has(activeId)),
+    },
+  ];
+
+  // Keep unique headsets (usually just 1: Bluetooth-гарнитура)
+  const seenLabels = new Set();
+  for (const h of headsets) {
+    const label = formatHeadsetLabel(h.label);
+    const dedupeKey = `${label}:${headsets.length > 1 ? h.deviceId : "single"}`;
+    if (seenLabels.has(dedupeKey)) continue;
+    seenLabels.add(dedupeKey);
+    options.push({
+      targetId: h.deviceId,
+      label,
+      isHeadset: true,
+      isSelected: h.deviceId === activeId,
+    });
+  }
+
+  for (const o of others) {
+    options.push({
+      targetId: o.deviceId,
+      label: o.label || "Внешний микрофон",
+      isHeadset: false,
+      isSelected: o.deviceId === activeId,
+    });
+  }
+
+  return options;
 }
 
 async function triggerAudioRecovery(reason = "manual", forceIceRestart = true) {

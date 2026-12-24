@@ -152,6 +152,11 @@ export class WebRtcVoiceEngine {
         });
       }
       navigator.mediaSession.playbackState = "playing";
+      if (typeof navigator.mediaSession.setActionHandler === "function") {
+        navigator.mediaSession.setActionHandler("play", () => {
+          this.unlockAudio();
+        });
+      }
     } catch (_) {
       // ignore unsupported MediaSession quirks
     }
@@ -160,6 +165,9 @@ export class WebRtcVoiceEngine {
   clearMediaSession() {
     try {
       if (!("mediaSession" in navigator)) return;
+      if (typeof navigator.mediaSession.setActionHandler === "function") {
+        navigator.mediaSession.setActionHandler("play", null);
+      }
       navigator.mediaSession.playbackState = "none";
       navigator.mediaSession.metadata = null;
     } catch (_) {}
@@ -452,11 +460,21 @@ export class WebRtcVoiceEngine {
       const rawInputs = all.filter((d) => d.kind === "audioinput");
       const rawOutputs = all.filter((d) => d.kind === "audiooutput");
 
-      const inputs = rawInputs.map((d, idx) => ({
-        deviceId: d.deviceId,
-        label: d.label || (d.deviceId === "default" ? "Микрофон по умолчанию" : `Микрофон ${idx + 1}`),
-        isHeadset: isHeadsetLabel(d.label || ""),
-      }));
+      const activeTrackDeviceId =
+        this.localAudioTrack?.getSettings?.()?.deviceId || this.selectedInputId || "";
+      const inputs = rawInputs.map((d, idx) => {
+        const rawLabel = d.label || "";
+        const isHeadset = isHeadsetLabel(rawLabel);
+        const isBuiltin =
+          !isHeadset &&
+          (d.deviceId === "default" || d.deviceId === "communications" || BUILTIN_MIC_RE.test(rawLabel));
+        return {
+          deviceId: d.deviceId,
+          label: rawLabel || (d.deviceId === "default" ? "Микрофон по умолчанию" : `Микрофон ${idx + 1}`),
+          isHeadset,
+          isBuiltin,
+        };
+      });
       const outputs = rawOutputs.map((d, idx) => ({
         deviceId: d.deviceId,
         label:
@@ -472,6 +490,7 @@ export class WebRtcVoiceEngine {
         inputs,
         outputs,
         selectedInputId: this.selectedInputId,
+        activeInputId: activeTrackDeviceId,
         selectedOutputId: this.selectedOutputId,
         outputSelectionSupported: this.isOutputSelectionSupported,
         hasHeadsetConnected,
@@ -481,6 +500,7 @@ export class WebRtcVoiceEngine {
         inputs: [],
         outputs: [],
         selectedInputId: this.selectedInputId,
+        activeInputId: this.selectedInputId,
         selectedOutputId: this.selectedOutputId,
         outputSelectionSupported: this.isOutputSelectionSupported,
         hasHeadsetConnected: false,
@@ -1342,7 +1362,7 @@ export class WebRtcVoiceEngine {
         `ice:${pc.iceConnectionState}(${gState})${errCode} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
       );
     }
-    const base = `v14 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v15 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
     const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
     const errPart = this.lastError ? ` · err:${this.lastError}` : "";
     return `${base}${peerPart}${errPart}`;
