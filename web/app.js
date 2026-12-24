@@ -1193,8 +1193,8 @@ function updateRoomStatusUI() {
     dotCls = "dot-rose";
   } else if (state.peerHealth.iceBlocked) {
     text = engine?.isTurnConfigured
-      ? "Сеть блокирует звук · проверьте VPN"
-      : "VPN/сеть блокируют звук · нужен TURN";
+      ? "Сеть блокирует звук · проверьте Wi-Fi/VPN"
+      : "Wi-Fi/VPN блокируют звук · попробуйте 4G";
     dotCls = "dot-amber";
   } else if (state.peerHealth.reconnecting > 0) {
     text = "Переподключение аудио…";
@@ -1457,15 +1457,15 @@ function renderAudioDevicesUI() {
     }
     outNote.textContent = state.peerHealth?.iceBlocked
       ? state.voiceEngine?.isTurnConfigured
-        ? "Не удаётся пробить сеть — проверьте VPN или Wi-Fi"
-        : "Отключите VPN на обоих телефонах или добавьте TURN-сервер"
+        ? "Не удаётся подключить звук — проверьте Wi-Fi или VPN"
+        : "Wi-Fi или VPN блокируют связь — попробуйте 4G или TURN"
       : "Фон и экран удерживаются автоматически";
   } else {
     outSection.classList.add("hidden");
     outNote.textContent = state.peerHealth?.iceBlocked
       ? state.voiceEngine?.isTurnConfigured
-        ? "Не удаётся пробить сеть — проверьте VPN или Wi-Fi"
-        : "Отключите VPN на обоих телефонах или добавьте TURN-сервер"
+        ? "Не удаётся подключить звук — проверьте Wi-Fi или VPN"
+        : "Wi-Fi или VPN блокируют связь — попробуйте 4G или TURN"
       : isIosDevice()
         ? "Наушники (AirPlay) и защита фона работают автоматически"
         : "Наушники и защита фона работают автоматически";
@@ -2040,6 +2040,20 @@ function wireEvents() {
       triggerAudioRecovery("online", true);
     }
   });
+  const netConn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+  if (netConn && typeof netConn.addEventListener === "function") {
+    let netTimer = null;
+    netConn.addEventListener("change", () => {
+      clearTimeout(netTimer);
+      netTimer = setTimeout(() => {
+        if (!state.roomCode || !state.voiceEngine) return;
+        const h = state.peerHealth || { total: 0, connected: 0 };
+        if (h.total > 0 && h.connected < h.total) {
+          triggerAudioRecovery("network", true);
+        }
+      }, 700);
+    });
+  }
 
   // Do NOT tear down WebRTC when page is simply backgrounded or cached in BFCache
   window.addEventListener("pagehide", (event) => {

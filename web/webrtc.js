@@ -324,14 +324,15 @@ export class WebRtcVoiceEngine {
           healthChanged = true;
           this.onNotice?.(
             this.isTurnConfigured
-              ? "Не удаётся пробить сеть — проверьте VPN или Wi-Fi"
-              : "Сеть или VPN блокируют звук — отключите VPN"
+              ? "Не удаётся подключить звук — проверьте Wi-Fi или VPN"
+              : "Wi-Fi или VPN блокируют звук — попробуйте мобильный интернет"
           );
         }
       } else {
         meta.checkingSince = 0;
         if (ice === "connected" || ice === "completed") {
           meta.iceHintShown = false;
+          meta.iceErr = "";
         }
       }
 
@@ -341,7 +342,7 @@ export class WebRtcVoiceEngine {
         meta.disconnectedAt = 0;
       }
 
-      const tooLongDisconnected = meta.disconnectedAt > 0 && now - meta.disconnectedAt >= 8000;
+      const tooLongDisconnected = meta.disconnectedAt > 0 && now - meta.disconnectedAt >= 5000;
       const isFailed = ice === "failed" || conn === "failed" || conn === "closed";
       // Only send a gentle initial offer if BOTH peers are completely idle for >7s with no remote description
       const stuckWaitingOffer =
@@ -1029,6 +1030,7 @@ export class WebRtcVoiceEngine {
         meta.disconnectedAt = 0;
         meta.checkingSince = 0;
         meta.iceHintShown = false;
+        meta.iceErr = "";
         this.refreshRemotePlayback(false);
       } else {
         meta.checkingSince = 0;
@@ -1340,7 +1342,7 @@ export class WebRtcVoiceEngine {
         `ice:${pc.iceConnectionState}(${gState})${errCode} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
       );
     }
-    const base = `v13 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v14 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
     const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
     const errPart = this.lastError ? ` · err:${this.lastError}` : "";
     return `${base}${peerPart}${errPart}`;
