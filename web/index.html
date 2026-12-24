@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=17" />
+  <link rel="stylesheet" href="./styles.css?v=18" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -195,13 +195,10 @@
           </button>
         </form>
 
-        <!-- 3-Tab Hub Navigation -->
-        <nav class="tg-hub-tabs" role="tablist" aria-label="Разделы">
+        <!-- 2-Tab Hub Navigation (Друзья / Звонки) -->
+        <nav id="home-top-tabs" class="tg-hub-tabs" role="tablist" aria-label="Разделы">
           <button id="home-tab-friends" class="tg-hub-tab active" type="button" role="tab" aria-selected="true">
             <span>Друзья</span>
-          </button>
-          <button id="home-tab-rooms" class="tg-hub-tab" type="button" role="tab" aria-selected="false">
-            <span id="home-tab-rooms-label">Комнаты</span>
           </button>
           <button id="home-tab-calls" class="tg-hub-tab" type="button" role="tab" aria-selected="false">
             <span>Звонки</span>
@@ -251,8 +248,12 @@
           </div>
         </section>
 
-        <!-- TAB: ROOMS -->
+        <!-- TAB: ROOMS (bottom nav) -->
         <section id="home-panel-rooms" class="tg-hub-panel hidden" aria-label="Комнаты">
+          <div id="rooms-panel-head" class="tg-section-head hidden">
+            <span class="tg-section-label">АКТИВНЫЕ КОМНАТЫ</span>
+            <button id="btn-rooms-head-create" class="btn btn-primary btn-xs" type="button">+ Создать</button>
+          </div>
           <div id="rooms-list" class="tg-list"></div>
           <div id="rooms-empty" class="tg-hub-empty tg-hub-empty-compact hidden">
             <div class="tg-empty-icon" aria-hidden="true">
@@ -284,13 +285,6 @@
         </section>
       </div>
 
-      <!-- Telegram-style FAB to start a voice chat -->
-      <button id="btn-create-room" class="tg-fab" type="button" title="Начать голосовой чат" aria-label="Начать голосовой чат">
-        <svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56a.977.977 0 0 0-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/>
-        </svg>
-      </button>
-
       <!-- Bottom Navigation Bar (2 tabs matching mockup) -->
       <nav class="tg-bottom-nav" aria-label="Основная навигация">
         <button id="nav-btn-social" class="tg-bottom-item active" type="button" aria-current="page">
@@ -303,7 +297,7 @@
           <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm4.5 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-3 7h6v-.5c0-1.1-1.35-2-3-2s-3 .9-3 2v.5zm8-6h5V8.5h-5V10zm0 3h5v-1.5h-5V13zm0 3h3.5v-1.5H13.5V16z"/>
           </svg>
-          <span>Комнаты</span>
+          <span id="nav-rooms-label">Комнаты</span>
         </button>
       </nav>
     </div>
@@ -638,6 +632,6 @@
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=17"></script>
+  <script type="module" src="./app.js?v=18"></script>
 </body>
 </html>

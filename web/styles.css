@@ -657,7 +657,7 @@ input::placeholder { color: var(--text-dim); }
 .tg-hub-scroll {
   display: flex;
   flex-direction: column;
-  padding-bottom: 100px;
+  padding-bottom: 20px;
   background: radial-gradient(circle at 50% 34%, rgba(34, 72, 108, 0.22), transparent 56%), var(--bg);
 }
 

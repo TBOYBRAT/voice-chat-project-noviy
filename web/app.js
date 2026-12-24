@@ -1060,15 +1060,22 @@ function formatShortDate(ms) {
 function setHomeTab(tab) {
   const next = tab === "rooms" || tab === "calls" ? tab : "friends";
   state.homeTab = next;
+  if (next === "friends" || next === "calls") {
+    state.lastSocialTab = next;
+  }
+
+  const inRooms = next === "rooms";
+  const topTabs = $("home-top-tabs");
+  if (topTabs) topTabs.classList.toggle("hidden", inRooms);
 
   const tabMap = {
     friends: ["home-tab-friends", "home-panel-friends"],
-    rooms: ["home-tab-rooms", "home-panel-rooms"],
+    rooms: [null, "home-panel-rooms"],
     calls: ["home-tab-calls", "home-panel-calls"],
   };
   Object.entries(tabMap).forEach(([key, [btnId, panelId]]) => {
     const active = key === next;
-    const btn = $(btnId);
+    const btn = btnId ? $(btnId) : null;
     const panel = $(panelId);
     if (btn) {
       btn.classList.toggle("active", active);
@@ -1082,7 +1089,6 @@ function setHomeTab(tab) {
 
   const navSocial = $("nav-btn-social");
   const navRooms = $("nav-btn-rooms");
-  const inRooms = next === "rooms";
   if (navSocial) {
     navSocial.classList.toggle("active", !inRooms);
     if (!inRooms) navSocial.setAttribute("aria-current", "page");
@@ -1216,8 +1222,9 @@ function renderFriends() {
 function renderRoomsTab() {
   const list = $("rooms-list");
   const empty = $("rooms-empty");
-  const label = $("home-tab-rooms-label");
-  if (!list || !empty || !label) return;
+  const head = $("rooms-panel-head");
+  const label = $("nav-rooms-label");
+  if (!list || !empty) return;
 
   list.replaceChildren();
   const q = state.homeSearchQuery.trim().toLowerCase();
@@ -1255,13 +1262,16 @@ function renderRoomsTab() {
   }
 
   const allRooms = [...roomMap.values()];
-  label.textContent = allRooms.length > 0 ? `Комнаты (${allRooms.length})` : "Комнаты";
+  if (label) {
+    label.textContent = allRooms.length > 0 ? `Комнаты (${allRooms.length})` : "Комнаты";
+  }
 
   const visible = q
     ? allRooms.filter((r) => r.names.some((n) => n.toLowerCase().includes(q)))
     : allRooms;
 
   empty.classList.toggle("hidden", visible.length > 0);
+  if (head) head.classList.toggle("hidden", visible.length === 0);
   if (visible.length === 0) return;
 
   for (const rm of visible) {
@@ -2803,11 +2813,12 @@ function setActiveTab(tab) {
 
 function setBusy(busy) {
   state.isBusy = busy;
-  $("btn-create-room").disabled = busy;
   const emptyCreate = $("btn-empty-create-room");
   if (emptyCreate) emptyCreate.disabled = busy;
   const roomsCreate = $("btn-rooms-create");
   if (roomsCreate) roomsCreate.disabled = busy;
+  const roomsHeadCreate = $("btn-rooms-head-create");
+  if (roomsHeadCreate) roomsHeadCreate.disabled = busy;
 }
 
 function showClosedModal(reason) {
@@ -2983,20 +2994,19 @@ function wireEvents() {
   $("btn-empty-add-friend").addEventListener("click", openAddFriendModal);
   $("btn-empty-create-room").addEventListener("click", createRoom);
   $("btn-rooms-create").addEventListener("click", createRoom);
-  $("btn-create-room").addEventListener("click", createRoom);
+  $("btn-rooms-head-create").addEventListener("click", createRoom);
   $("home-search-form").addEventListener("submit", handleHomeSearchSubmit);
   $("input-home-search").addEventListener("input", (e) => {
     state.homeSearchQuery = String(e.target.value || "");
     renderFriends();
   });
   $("home-tab-friends").addEventListener("click", () => setHomeTab("friends"));
-  $("home-tab-rooms").addEventListener("click", () => setHomeTab("rooms"));
   $("home-tab-calls").addEventListener("click", () => {
     renderCallsTab();
     setHomeTab("calls");
   });
   $("nav-btn-social").addEventListener("click", () => {
-    setHomeTab(state.homeTab === "calls" ? "calls" : "friends");
+    setHomeTab(state.lastSocialTab === "calls" ? "calls" : "friends");
   });
   $("nav-btn-rooms").addEventListener("click", () => setHomeTab("rooms"));
 
