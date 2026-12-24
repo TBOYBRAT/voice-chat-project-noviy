@@ -1994,4 +1994,154 @@ input.input-code {
   color: var(--rose);
 }
 
+/* =========================================================================
+   AUDIO DEVICES, HEADPHONES & BACKGROUND RECOVERY MODAL
+   ========================================================================= */
+.dock-audio {
+  position: relative;
+}
+
+.dock-audio.active {
+  background: var(--violet-bg);
+  color: var(--violet-soft);
+  box-shadow: 0 0 0 1.5px var(--violet);
+}
+
+.dock-audio.warn .dock-live-dot {
+  background: var(--amber);
+  box-shadow: 0 0 8px rgba(217, 164, 65, 0.8);
+}
+
+.dock-item {
+  min-width: 56px;
+}
+
+.audio-status-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(79, 157, 166, 0.35);
+  background: rgba(23, 45, 52, 0.42);
+}
+
+.audio-status-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.audio-status-title {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.audio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.audio-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.device-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--inset);
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 0.88rem;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.device-card:hover {
+  background: var(--panel-high);
+  border-color: var(--border-bright);
+}
+
+.device-card:active {
+  transform: scale(0.99);
+}
+
+.device-card.active {
+  border-color: var(--mint);
+  background: var(--mint-bg);
+  color: var(--text);
+}
+
+.device-card-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.device-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.device-card.active .device-label {
+  font-weight: 600;
+}
+
+.device-tag {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--panel-high);
+  color: var(--violet-soft);
+  flex-shrink: 0;
+}
+
+.device-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border-bright);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.device-card.active .device-check {
+  border-color: var(--mint);
+  background: var(--mint);
+  color: var(--bg);
+}
+
+
 

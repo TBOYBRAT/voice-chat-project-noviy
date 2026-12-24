@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=8" />
+  <link rel="stylesheet" href="./styles.css?v=9" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -248,8 +248,8 @@
           <button id="btn-retry-mic" class="btn btn-sm btn-outline" type="button">Разрешить</button>
         </div>
         <div id="room-audio-unlock-banner" class="banner banner-mint hidden">
-          <span>Нажмите кнопку, чтобы разрешить воспроизведение голоса в браузере (ограничение Safari).</span>
-          <button id="btn-unlock-audio" class="btn btn-sm btn-primary" type="button">Включить звук</button>
+          <span>Звук приостановлен браузером после сворачивания или блокировки экрана. Нажмите, чтобы восстановить.</span>
+          <button id="btn-unlock-audio" class="btn btn-sm btn-primary" type="button">Восстановить звук</button>
         </div>
 
         <!-- Mobile Segmented Tabs -->
@@ -328,6 +328,17 @@
         </div>
 
         <div class="dock-item">
+          <button id="btn-audio-settings" class="dock-circle dock-audio" type="button" aria-label="Звук и наушники">
+            <span id="audio-headset-dot" class="dock-live-dot hidden" aria-hidden="true"></span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 18v-6a9 9 0 0 1 18 0v6"/>
+              <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+            </svg>
+          </button>
+          <span class="dock-label">Звук</span>
+        </div>
+
+        <div class="dock-item">
           <button id="btn-games" class="dock-circle dock-games" type="button" aria-label="Мини-игры">
             <span id="games-active-dot" class="dock-live-dot hidden" aria-hidden="true"></span>
             <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -403,6 +414,60 @@
     </div>
   </div>
 
+  <!-- Audio Devices & Background Protection Modal -->
+  <div id="modal-audio-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-audio-title">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-audio-title" class="title-lg">Звук и наушники</h2>
+          <p class="subtitle-sm">Гарнитура, микрофон и работа в фоне</p>
+        </div>
+        <button id="btn-close-audio" class="icon-btn" type="button" aria-label="Закрыть">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="audio-status-box">
+        <div class="audio-status-info">
+          <span id="audio-health-text" class="audio-status-title">Защита фона активна</span>
+          <span class="hint-text">Если после блокировки экрана звук пропал — нажми кнопку ниже</span>
+        </div>
+        <button id="btn-recover-audio" class="btn btn-primary btn-sm" type="button">Восстановить звук</button>
+      </div>
+
+      <label class="fx-monitor-row">
+        <div class="fx-monitor-copy">
+          <strong>Не гасить экран во время звонка</strong>
+          <span id="wake-lock-hint" class="hint-text">Помогает не терять звук на телефоне при долгом разговоре</span>
+        </div>
+        <input id="toggle-wake-lock" type="checkbox" class="fx-switch" />
+      </label>
+
+      <div class="audio-section">
+        <div class="audio-section-head">
+          <span class="eyebrow eyebrow-primary">НАУШНИКИ / ВЫВОД ЗВУКА</span>
+          <button id="btn-refresh-devices" class="btn btn-ghost btn-xs" type="button">Обновить</button>
+        </div>
+        <div id="audio-output-list" class="device-list" role="radiogroup" aria-label="Устройство вывода звука"></div>
+        <p id="audio-output-note" class="hint-text hidden"></p>
+      </div>
+
+      <div class="audio-section">
+        <div class="audio-section-head">
+          <span class="eyebrow eyebrow-primary">МИКРОФОН</span>
+        </div>
+        <div id="audio-input-list" class="device-list" role="radiogroup" aria-label="Выбор микрофона"></div>
+      </div>
+
+      <p class="hint-text">
+        Совет: для самой стабильной работы в фоне добавь сайт на главный экран («На экран Домой») и не закрывай вкладку с комнатой.
+      </p>
+    </div>
+  </div>
+
   <!-- Mini-Games Modal -->
   <div id="modal-games" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="games-modal-title">
     <div class="modal-card modal-card-games">
@@ -447,6 +512,6 @@
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=8"></script>
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>
