@@ -3147,6 +3147,38 @@ function wireEvents() {
   });
 
   // Audio Settings Sheet
+  let routePollTimer = null;
+  const stopRoutePoll = () => {
+    if (routePollTimer) {
+      clearInterval(routePollTimer);
+      routePollTimer = null;
+    }
+  };
+  const refreshAudioRouteUI = async () => {
+    const routeEl = $("audio-route-line");
+    const dbg = $("audio-debug-line");
+    if (state.voiceEngine?.getActiveRouteInfo) {
+      const info = await state.voiceEngine.getActiveRouteInfo();
+      if (routeEl) {
+        if (info.mode === "relay") {
+          routeEl.textContent = "Голос идёт через TURN-сервер";
+        } else if (info.mode === "mixed") {
+          routeEl.textContent = "Часть собеседников через TURN-сервер";
+        } else if (info.mode === "direct") {
+          routeEl.textContent = "Голос идёт напрямую (без TURN)";
+        } else if (info.mode === "connecting") {
+          routeEl.textContent = "Подключение канала связи…";
+        } else {
+          routeEl.textContent = "Ожидание собеседника";
+        }
+      }
+    } else if (routeEl) {
+      routeEl.textContent = "";
+    }
+    if (dbg && state.voiceEngine?.getCompactDebugText) {
+      dbg.textContent = state.voiceEngine.getCompactDebugText();
+    }
+  };
   $("btn-audio-settings").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
     const hideIpEl = $("toggle-hide-ip");
@@ -3161,13 +3193,22 @@ function wireEvents() {
     }
     $("modal-audio-settings").classList.remove("hidden");
     refreshAudioDevices();
+    refreshAudioRouteUI();
+    stopRoutePoll();
+    routePollTimer = setInterval(() => {
+      if ($("modal-audio-settings").classList.contains("hidden")) {
+        stopRoutePoll();
+        return;
+      }
+      refreshAudioRouteUI();
+    }, 2000);
   });
   $("toggle-hide-ip")?.addEventListener("change", (e) => {
     const wantsHide = Boolean(e.target.checked);
     if (wantsHide && !state.voiceEngine?.isTurnConfigured) {
       e.target.checked = false;
       state.hideIp = false;
-      showToast("TURN не настроен — режим скрытия IP недоступен");
+      showToast("Сервер связи не настроен");
       return;
     }
     state.hideIp = wantsHide;
@@ -3175,21 +3216,22 @@ function wireEvents() {
       localStorage.setItem("voice_room_hide_ip_v1", wantsHide ? "1" : "0");
     } catch (_) {}
     state.voiceEngine?.setHideIp(wantsHide);
-    const dbg = $("audio-debug-line");
-    if (dbg && state.voiceEngine?.getCompactDebugText) {
-      dbg.textContent = state.voiceEngine.getCompactDebugText();
-    }
+    refreshAudioRouteUI();
     showToast(
       wantsHide
-        ? "IP скрыт — весь звук идёт через TURN"
-        : "Обычный режим (экономия трафика TURN)"
+        ? "Обработка через сервер включена"
+        : "Обычный режим связи"
     );
   });
-  $("btn-close-audio").addEventListener("click", () => $("modal-audio-settings").classList.add("hidden"));
+  $("btn-close-audio").addEventListener("click", () => {
+    stopRoutePoll();
+    $("modal-audio-settings").classList.add("hidden");
+  });
   wireBackdropClose("modal-audio-settings");
   $("btn-recover-audio").addEventListener("click", async () => {
     await triggerAudioRecovery("manual", true);
     await refreshAudioDevices();
+    refreshAudioRouteUI();
   });
 
   // Room Tabs & Chat

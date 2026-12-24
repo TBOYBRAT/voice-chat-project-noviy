@@ -1481,18 +1481,49 @@ input::placeholder { color: var(--text-dim); }
   color: #0B1B17;
 }
 
+.audio-compact-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.audio-compact-copy {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.audio-compact-title {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
 .audio-auto-note {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   color: var(--text-muted);
   text-align: center;
 }
+.audio-route-line {
+  margin: 0;
+  font-size: 0.64rem;
+  color: var(--text-muted);
+  opacity: 0.75;
+  text-align: center;
+  line-height: 1.25;
+}
 .audio-debug-line {
   margin: 0;
-  font-size: 0.68rem;
+  font-size: 0.56rem;
   color: var(--text-dim);
+  opacity: 0.55;
   text-align: center;
-  line-height: 1.35;
+  line-height: 1.25;
   word-break: break-word;
 }
 
@@ -1572,6 +1603,15 @@ input::placeholder { color: var(--text-dim); }
 }
 .fx-switch:checked { background: var(--primary); }
 .fx-switch:checked::after { transform: translateX(20px); }
+.fx-switch-sm {
+  width: 34px;
+  height: 18px;
+}
+.fx-switch-sm::after {
+  width: 14px;
+  height: 14px;
+}
+.fx-switch-sm:checked::after { transform: translateX(16px); }
 
 /* Toast */
 .toast {

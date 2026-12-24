@@ -104,6 +104,7 @@ export class WebRtcVoiceEngine {
     this.signalsSent = 0;
     this.signalsReceived = 0;
     this.lastError = "";
+    this.lastRouteInfo = { total: 0, relayPeers: 0, directPeers: 0, pendingPeers: 0, mode: "idle" };
 
     this.watchdogTimer = null;
     this.deviceChangeTimer = null;
@@ -1406,30 +1407,94 @@ export class WebRtcVoiceEngine {
     }
   }
 
+  async getActiveRouteInfo() {
+    const entries = Array.from(this.peerConnections.entries());
+    if (entries.length === 0) {
+      const idle = { total: 0, relayPeers: 0, directPeers: 0, pendingPeers: 0, mode: "idle" };
+      this.lastRouteInfo = idle;
+      return idle;
+    }
+
+    let relayPeers = 0;
+    let directPeers = 0;
+    let pendingPeers = 0;
+
+    await Promise.all(
+      entries.map(async ([, pc]) => {
+        try {
+          if (pc.connectionState === "closed") {
+            pendingPeers++;
+            return;
+          }
+          const stats = await pc.getStats();
+          let selectedPair = null;
+
+          stats.forEach((report) => {
+            if (report.type === "transport" && report.selectedCandidatePairId) {
+              const pair = stats.get(report.selectedCandidatePairId);
+              if (pair) selectedPair = pair;
+            }
+          });
+          if (!selectedPair) {
+            stats.forEach((report) => {
+              if (
+                report.type === "candidate-pair" &&
+                report.state === "succeeded" &&
+                (report.selected || report.nominated)
+              ) {
+                selectedPair = report;
+              }
+            });
+          }
+          if (!selectedPair) {
+            pendingPeers++;
+            return;
+          }
+          const localCand = stats.get(selectedPair.localCandidateId);
+          const remoteCand = stats.get(selectedPair.remoteCandidateId);
+          const isRelay =
+            localCand?.candidateType === "relay" || remoteCand?.candidateType === "relay";
+          if (isRelay) {
+            relayPeers++;
+          } else {
+            directPeers++;
+          }
+        } catch (_) {
+          pendingPeers++;
+        }
+      })
+    );
+
+    let mode = "connecting";
+    if (relayPeers > 0 && directPeers > 0) mode = "mixed";
+    else if (relayPeers > 0) mode = "relay";
+    else if (directPeers > 0) mode = "direct";
+
+    const info = { total: entries.length, relayPeers, directPeers, pendingPeers, mode };
+    this.lastRouteInfo = info;
+    return info;
+  }
+
   getCompactDebugText() {
     const micState = !this.hasMicPermission
       ? "нет"
       : !this.localAudioTrack
         ? "null"
-        : `${this.localAudioTrack.readyState}${this.localAudioTrack.muted ? "/sysMuted" : ""}${this.isMuted ? "/off" : "/on"}`;
+        : this.localAudioTrack.readyState;
     const ctxState = this.audioCtx?.state || "none";
-    const peerStates = [];
-    for (const [uid, pc] of this.peerConnections.entries()) {
-      const el = this.remoteAudioElements.get(uid);
-      const trackInfo = this.remoteStreams.get(uid)?.getAudioTracks?.()[0]?.readyState || "noTrk";
-      const meta = this.peerMeta.get(uid);
-      const li = meta?.localIce || { host: 0, srflx: 0, relay: 0 };
-      const ri = meta?.remoteIce || { host: 0, srflx: 0, relay: 0 };
-      const gState = pc.iceGatheringState === "complete" ? "c" : pc.iceGatheringState === "gathering" ? "g" : "n";
-      const errCode = meta?.iceErr ? ` e:${meta.iceErr}` : "";
-      peerStates.push(
-        `ice:${pc.iceConnectionState}(${gState})${errCode} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
-      );
-    }
-    const base = `v20 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · relay:${this.effectiveIceTransportPolicy === "relay" ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
-    const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
-    const errPart = this.lastError ? ` · err:${this.lastError}` : "";
-    return `${base}${peerPart}${errPart}`;
+    const routeTag =
+      this.lastRouteInfo?.mode === "relay"
+        ? "srv"
+        : this.lastRouteInfo?.mode === "mixed"
+        ? "mix"
+        : this.lastRouteInfo?.mode === "direct"
+        ? "p2p"
+        : this.lastRouteInfo?.mode === "connecting"
+        ? "..."
+        : "-";
+    const base = `v21 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}`;
+    const errPart = this.lastError ? ` · e:${this.lastError}` : "";
+    return `${base}${errPart}`;
   }
 
   closePeer(remoteUid) {
