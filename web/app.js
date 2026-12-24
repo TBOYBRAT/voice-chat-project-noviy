@@ -141,14 +141,15 @@ function getTimestampMs(ts) {
 function buildAvatarElement(displayName, colorIndex, avatarBase64, sizeClass, speaking = false) {
   const div = document.createElement("div");
   div.className = `avatar ${sizeClass}${speaking ? " speaking" : ""}`;
-  div.style.background = AVATAR_PALETTE[(Number(colorIndex) || 0) % AVATAR_PALETTE.length];
 
   if (typeof avatarBase64 === "string" && avatarBase64.startsWith("data:image/") && avatarBase64.length <= 180_000) {
+    div.style.background = "transparent";
     const img = document.createElement("img");
     img.src = avatarBase64;
     img.alt = displayName || "Аватар";
     div.appendChild(img);
   } else {
+    div.style.background = AVATAR_PALETTE[(Number(colorIndex) || 0) % AVATAR_PALETTE.length];
     const initials = String(displayName || "?")
       .trim()
       .split(/\s+/)

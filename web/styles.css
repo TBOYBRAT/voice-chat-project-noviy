@@ -15,9 +15,9 @@
   --bubble-out: #6D071F;
   --bubble-in: #252525;
 
-  --mint: #43B89C;
-  --mint-bright: #53D6B3;
-  --mint-bg: rgba(67, 184, 156, 0.16);
+  --mint: #4B856E;
+  --mint-bright: #68A68B;
+  --mint-bg: rgba(75, 133, 110, 0.15);
 
   --amber: #D9A441;
   --amber-bg: rgba(217, 164, 65, 0.16);
@@ -387,6 +387,7 @@ input::placeholder { color: var(--text-dim); }
 .avatar {
   border-radius: 50%;
   background: var(--primary);
+  background-clip: padding-box;
   color: #ffffff;
   font-family: var(--font-display);
   font-weight: 700;
@@ -396,8 +397,8 @@ input::placeholder { color: var(--text-dim); }
   overflow: hidden;
   flex-shrink: 0;
   user-select: none;
-  border: 2px solid transparent;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  border: none;
+  transition: box-shadow 0.2s ease;
 }
 
 .avatar img {
@@ -412,29 +413,20 @@ input::placeholder { color: var(--text-dim); }
 .avatar-sm { width: 38px; height: 38px; font-size: 0.94rem; }
 
 @keyframes avatar-pulse-ring {
-  0% {
+  0%, 100% {
     box-shadow:
-      0 0 0 2px var(--mint-bright),
-      0 0 0 4px rgba(83, 214, 179, 0.55),
-      0 0 12px rgba(83, 214, 179, 0.65);
+      0 0 0 2px rgba(104, 166, 139, 0.55),
+      0 0 6px rgba(104, 166, 139, 0.14);
   }
   50% {
     box-shadow:
-      0 0 0 3px var(--mint-bright),
-      0 0 0 9px rgba(83, 214, 179, 0.24),
-      0 0 22px rgba(83, 214, 179, 0.85);
-  }
-  100% {
-    box-shadow:
-      0 0 0 2px var(--mint-bright),
-      0 0 0 4px rgba(83, 214, 179, 0.55),
-      0 0 12px rgba(83, 214, 179, 0.65);
+      0 0 0 3.5px rgba(104, 166, 139, 0.34),
+      0 0 11px rgba(104, 166, 139, 0.22);
   }
 }
 
 .avatar.speaking {
-  border-color: var(--mint-bright);
-  animation: avatar-pulse-ring 1.05s ease-in-out infinite;
+  animation: avatar-pulse-ring 1.8s ease-in-out infinite;
 }
 
 /* Status dot on friend avatar corner */
@@ -466,7 +458,7 @@ input::placeholder { color: var(--text-dim); }
 .banner-inset { margin: 10px 12px 0; }
 .banner-error { background: var(--rose-bg); color: #f6c9cd; border: 1px solid rgba(224, 108, 117, 0.35); }
 .banner-warn { background: var(--amber-bg); color: #f3dfb0; border: 1px solid rgba(217, 164, 65, 0.35); }
-.banner-mint { background: var(--mint-bg); color: #c7f0e4; border: 1px solid rgba(67, 184, 156, 0.35); }
+.banner-mint { background: var(--mint-bg); color: #BDD4C9; border: 1px solid rgba(75, 133, 110, 0.35); }
 
 /* Midnight Black Hub Home Shell */
 .screen-tg {
@@ -1478,8 +1470,8 @@ input::placeholder { color: var(--text-dim); }
   text-align: left;
 }
 .device-card.active {
-  border-color: var(--mint);
-  background: var(--mint-bg);
+  border-color: var(--accent);
+  background: var(--accent-bg);
 }
 .device-card-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .device-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1501,9 +1493,9 @@ input::placeholder { color: var(--text-dim); }
   flex-shrink: 0;
 }
 .device-card.active .device-check {
-  background: var(--mint);
-  border-color: var(--mint);
-  color: #0B1B17;
+  background: var(--primary);
+  border-color: var(--accent);
+  color: #FFFFFF;
 }
 
 .audio-compact-toggle {
