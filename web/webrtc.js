@@ -908,6 +908,7 @@ export class WebRtcVoiceEngine {
         iceHintShown: false,
         localIce: { host: 0, srflx: 0, relay: 0 },
         remoteIce: { host: 0, srflx: 0, relay: 0 },
+        iceErr: "",
       };
       this.peerMeta.set(remoteUid, meta);
     }
@@ -983,6 +984,7 @@ export class WebRtcVoiceEngine {
     meta.iceHintShown = false;
     meta.localIce = { host: 0, srflx: 0, relay: 0 };
     meta.remoteIce = { host: 0, srflx: 0, relay: 0 };
+    meta.iceErr = "";
     meta.makingOffer = false;
     meta.ignoreOffer = false;
 
@@ -991,6 +993,12 @@ export class WebRtcVoiceEngine {
       iceCandidatePoolSize: 2,
       sdpSemantics: "unified-plan",
     });
+
+    pc.onicecandidateerror = (event) => {
+      if (event?.errorCode) {
+        meta.iceErr = String(event.errorCode);
+      }
+    };
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
@@ -1326,8 +1334,10 @@ export class WebRtcVoiceEngine {
       const meta = this.peerMeta.get(uid);
       const li = meta?.localIce || { host: 0, srflx: 0, relay: 0 };
       const ri = meta?.remoteIce || { host: 0, srflx: 0, relay: 0 };
+      const gState = pc.iceGatheringState === "complete" ? "c" : pc.iceGatheringState === "gathering" ? "g" : "n";
+      const errCode = meta?.iceErr ? ` e:${meta.iceErr}` : "";
       peerStates.push(
-        `ice:${pc.iceConnectionState} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
+        `ice:${pc.iceConnectionState}(${gState})${errCode} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
       );
     }
     const base = `v13 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
