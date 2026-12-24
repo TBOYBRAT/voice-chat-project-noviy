@@ -881,7 +881,7 @@ export class WebRtcVoiceEngine {
     const servers = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
-      { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun.cloudflare.com:3478" },
     ];
     if (this.isTurnConfigured) {
       const urls = this.normalizedTurnUrls;
@@ -906,6 +906,8 @@ export class WebRtcVoiceEngine {
         lastRestartAt: 0,
         checkingSince: 0,
         iceHintShown: false,
+        localIce: { host: 0, srflx: 0, relay: 0 },
+        remoteIce: { host: 0, srflx: 0, relay: 0 },
       };
       this.peerMeta.set(remoteUid, meta);
     }
@@ -979,6 +981,8 @@ export class WebRtcVoiceEngine {
     meta.disconnectedAt = 0;
     meta.checkingSince = 0;
     meta.iceHintShown = false;
+    meta.localIce = { host: 0, srflx: 0, relay: 0 };
+    meta.remoteIce = { host: 0, srflx: 0, relay: 0 };
     meta.makingOffer = false;
     meta.ignoreOffer = false;
 
@@ -990,9 +994,15 @@ export class WebRtcVoiceEngine {
 
     pc.onicecandidate = (event) => {
       if (event.candidate) {
+        const cStr = event.candidate.candidate || "";
+        const m = cStr.match(/\btyp\s+(host|srflx|relay)\b/i);
+        if (m) {
+          const t = m[1].toLowerCase();
+          meta.localIce[t] = (meta.localIce[t] || 0) + 1;
+        }
         this.signalsSent++;
         this.onSendSignal(remoteUid, "ice", {
-          candidate: event.candidate.candidate,
+          candidate: cStr,
           sdpMid: event.candidate.sdpMid || "",
           sdpMLineIndex:
             typeof event.candidate.sdpMLineIndex === "number" ? event.candidate.sdpMLineIndex : 0,
@@ -1227,17 +1237,24 @@ export class WebRtcVoiceEngine {
 
     if (signal.kind === "ice" && signal.candidate) {
       const meta = this.getOrCreatePeerMeta(remoteUid);
-      const candidate = new RTCIceCandidate({
+      const m = String(signal.candidate).match(/\btyp\s+(host|srflx|relay)\b/i);
+      if (m) {
+        const t = m[1].toLowerCase();
+        meta.remoteIce[t] = (meta.remoteIce[t] || 0) + 1;
+      }
+      const candInit = {
         candidate: signal.candidate,
-        sdpMid: signal.sdpMid || "",
         sdpMLineIndex: typeof signal.sdpMLineIndex === "number" ? signal.sdpMLineIndex : 0,
-      });
+      };
+      if (signal.sdpMid) candInit.sdpMid = signal.sdpMid;
+      const candidate = new RTCIceCandidate(candInit);
       const pc = this.peerConnections.get(remoteUid);
       if (pc && pc.remoteDescription && pc.signalingState !== "closed") {
         try {
           await pc.addIceCandidate(candidate);
         } catch (err) {
           if (!meta.ignoreOffer) {
+            this.lastError = `ice: ${err?.name || "err"}`;
             console.warn("addIceCandidate failed:", err);
           }
         }
@@ -1256,8 +1273,8 @@ export class WebRtcVoiceEngine {
     for (const c of queued) {
       try {
         await pc.addIceCandidate(c);
-      } catch (_) {
-        // ignore stale candidate
+      } catch (err) {
+        this.lastError = `fIce: ${err?.name || "err"}`;
       }
     }
   }
@@ -1306,11 +1323,14 @@ export class WebRtcVoiceEngine {
     for (const [uid, pc] of this.peerConnections.entries()) {
       const el = this.remoteAudioElements.get(uid);
       const trackInfo = this.remoteStreams.get(uid)?.getAudioTracks?.()[0]?.readyState || "noTrk";
+      const meta = this.peerMeta.get(uid);
+      const li = meta?.localIce || { host: 0, srflx: 0, relay: 0 };
+      const ri = meta?.remoteIce || { host: 0, srflx: 0, relay: 0 };
       peerStates.push(
-        `ice:${pc.iceConnectionState} sig:${pc.signalingState} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
+        `ice:${pc.iceConnectionState} sig:${pc.signalingState} c:h${li.host}s${li.srflx}/h${ri.host}s${ri.srflx} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
       );
     }
-    const base = `v12 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v13 · mic:${micState} · ctx:${ctxState} · turn:${this.isTurnConfigured ? "on" : "off"} · sig:${this.signalsSent}/${this.signalsReceived}`;
     const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
     const errPart = this.lastError ? ` · err:${this.lastError}` : "";
     return `${base}${peerPart}${errPart}`;

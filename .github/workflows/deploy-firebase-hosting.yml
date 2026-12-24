@@ -53,12 +53,23 @@ jobs:
             const firebase = parsed.firebase ? parsed.firebase : parsed;
             const fallbackDbId = (process.env.FIRESTORE_DATABASE_ID || "ai-studio-android-voicecha-8bebd940-b4b3-4439-b038-de6afb45ec36").trim();
             const databaseId = (parsed.databaseId || fallbackDbId).trim();
-            const turn = {
-              url: (process.env.TURN_URL || "").trim(),
+            const rawTurnUrl = (process.env.TURN_URL || "").trim();
+            const envTurnUrls = rawTurnUrl.split(",").map((u) => u.trim()).filter(Boolean);
+            const envTurn = {
+              url: envTurnUrls.length === 1 ? envTurnUrls[0] : "",
+              urls: envTurnUrls.length > 1 ? envTurnUrls : undefined,
               username: (process.env.TURN_USERNAME || "").trim(),
               credential: (process.env.TURN_CREDENTIAL || "").trim(),
             };
-            const finalConfig = { firebase, databaseId, turn: parsed.turn || turn };
+            const hasParsedTurn = Boolean(
+              parsed.turn &&
+                (parsed.turn.url || (Array.isArray(parsed.turn.urls) && parsed.turn.urls.length > 0)) &&
+                parsed.turn.username &&
+                parsed.turn.credential
+            );
+            const hasEnvTurn = Boolean(envTurnUrls.length > 0 && envTurn.username && envTurn.credential);
+            const turn = hasParsedTurn ? parsed.turn : hasEnvTurn ? envTurn : { url: "", username: "", credential: "" };
+            const finalConfig = { firebase, databaseId, turn };
             if (parsed.googleClientId) finalConfig.googleClientId = parsed.googleClientId;
             fs.writeFileSync("web/config.js", "window.VOICE_ROOM_CONFIG = " + JSON.stringify(finalConfig, null, 2) + ";\n");
           '
