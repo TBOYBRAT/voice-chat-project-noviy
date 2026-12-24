@@ -1,4 +1,4 @@
-const CACHE_NAME = "voice-room-web-v18";
+const CACHE_NAME = "voice-room-web-v19";
 const SHELL_ASSETS = [
   "./",
   "./index.html",

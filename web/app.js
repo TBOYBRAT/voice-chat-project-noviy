@@ -338,7 +338,28 @@ const state = {
   callStartedAt: 0,
   callHistory: [],
   pendingFriendUid: String(new URLSearchParams(window.location.search).get("friend") || "").trim(),
+  pendingFriendTag: "",
 };
+
+function readPendingFriendTag() {
+  const params = new URLSearchParams(window.location.search);
+  const rawAdd = String(params.get("add") || "").trim();
+  if (rawAdd) {
+    let combined = rawAdd;
+    if (!combined.includes("#") && /^#[0-9]{4}$/.test(window.location.hash || "")) {
+      combined = `${combined}${window.location.hash}`;
+    }
+    try { sessionStorage.setItem("voice_room_pending_add_tag", combined); } catch (_) {}
+    return combined;
+  }
+  try {
+    return String(sessionStorage.getItem("voice_room_pending_add_tag") || "").trim();
+  } catch (_) {
+    return "";
+  }
+}
+
+state.pendingFriendTag = readPendingFriendTag();
 
 function isSameOriginAuthDomain() {
   const authDomain = state.auth?.config?.authDomain || "";
@@ -518,7 +539,22 @@ function onProfileReady() {
     showScreen("home");
     updateMyPresence(state.db, state.user.uid, "");
   }
-  if (state.pendingFriendUid && state.pendingFriendUid !== state.user?.uid) {
+  if (state.pendingFriendTag) {
+    const tagToLoad = state.pendingFriendTag;
+    state.pendingFriendTag = "";
+    try { sessionStorage.removeItem("voice_room_pending_add_tag"); } catch (_) {}
+    const url = new URL(window.location.href);
+    url.searchParams.delete("add");
+    if (/^#[0-9]{4}$/.test(url.hash || "")) {
+      url.hash = "";
+    }
+    window.history.replaceState({}, "", url.toString());
+    const myTag = formatFullHandle(state.profile).toLowerCase();
+    if (tagToLoad.toLowerCase() !== myTag) {
+      openAddFriendModal();
+      loadFriendPreviewByTag(tagToLoad);
+    }
+  } else if (state.pendingFriendUid && state.pendingFriendUid !== state.user?.uid) {
     const uidToLoad = state.pendingFriendUid;
     state.pendingFriendUid = "";
     const url = new URL(window.location.href);
@@ -1472,6 +1508,18 @@ async function loadFriendPreviewByUid(uid) {
     renderSearchResultCard(found);
   } catch (err) {
     setBanner("add-friend-error", mapFirestoreError(err));
+  }
+}
+
+async function loadFriendPreviewByTag(rawTag) {
+  setBanner("add-friend-error", "");
+  const input = $("input-friend-tag");
+  if (input) input.value = rawTag;
+  try {
+    const found = await findUserByTag(state.db, rawTag);
+    renderSearchResultCard(found);
+  } catch (err) {
+    setBanner("add-friend-error", err?.message || mapFirestoreError(err));
   }
 }
 
@@ -2795,10 +2843,20 @@ async function copyText(text, successMsg) {
 }
 
 function getOptionalProfileLink() {
-  const url = new URL(window.location.href);
-  url.search = state.user?.uid ? `?friend=${encodeURIComponent(state.user.uid)}` : "";
-  url.hash = "";
-  return url.toString();
+  const base = `${window.location.origin}${window.location.pathname}`;
+  const cleanName = sanitizeDisplayName(state.profile?.displayName || "");
+  const tag = String(state.profile?.tag || "").trim();
+  if (!cleanName || !/^[0-9]{4}$/.test(tag)) {
+    return base;
+  }
+  const safeName = cleanName
+    .replace(/%/g, "%25")
+    .replace(/&/g, "%26")
+    .replace(/=/g, "%3D")
+    .replace(/#/g, "%23")
+    .replace(/\+/g, "%2B")
+    .replace(/ /g, "+");
+  return `${base}?add=${safeName}#${tag}`;
 }
 
 function setActiveTab(tab) {
