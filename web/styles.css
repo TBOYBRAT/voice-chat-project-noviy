@@ -1995,7 +1995,7 @@ input.input-code {
 }
 
 /* =========================================================================
-   AUDIO DEVICES, HEADPHONES & BACKGROUND RECOVERY MODAL
+   MINIMAL AUDIO SHEET (Headphones, Microphones & Auto Background Status)
    ========================================================================= */
 .dock-audio {
   position: relative;
@@ -2013,47 +2013,82 @@ input.input-code {
 }
 
 .dock-item {
-  min-width: 56px;
+  min-width: 62px;
 }
 
-.audio-status-box {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.modal-sheet-wrap {
+  align-items: flex-end;
+  padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+}
+
+.modal-sheet {
+  max-width: 420px;
+  padding: 10px 16px 16px;
+  border-radius: 24px;
   gap: 12px;
-  flex-wrap: wrap;
-  padding: 13px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid rgba(79, 157, 166, 0.35);
-  background: rgba(23, 45, 52, 0.42);
+  max-height: 75dvh;
+  background: rgba(21, 27, 35, 0.98);
+  box-shadow: 0 16px 48px rgba(2, 6, 12, 0.58);
 }
 
-.audio-status-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 180px;
+.sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-bright);
+  align-self: center;
+  margin-bottom: 2px;
 }
 
-.audio-status-title {
+.title-md {
   font-family: var(--font-display);
-  font-size: 0.92rem;
+  font-size: 1.05rem;
   font-weight: 700;
   color: var(--text);
+  margin: 0;
+}
+
+.icon-btn-sm {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 50%;
+}
+
+.audio-sheet-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.audio-health-chip {
+  padding: 3px 9px;
+  font-size: 0.72rem;
 }
 
 .audio-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
-.audio-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.audio-mini-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding-left: 2px;
+}
+
+.audio-auto-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-align: center;
+  margin: 2px 0 0;
 }
 
 .device-list {
@@ -2068,16 +2103,16 @@ input.input-code {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 48px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--inset);
   color: var(--text-secondary);
   text-align: left;
   cursor: pointer;
   font-family: var(--font-body);
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
   -webkit-tap-highlight-color: transparent;
 }
@@ -2100,7 +2135,7 @@ input.input-code {
 .device-card-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -2118,8 +2153,8 @@ input.input-code {
 
 .device-tag {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
-  padding: 2px 7px;
+  font-size: 0.62rem;
+  padding: 2px 6px;
   border-radius: 999px;
   background: var(--panel-high);
   color: var(--violet-soft);
@@ -2127,10 +2162,10 @@ input.input-code {
 }
 
 .device-check {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  border: 2px solid var(--border-bright);
+  border: 1.8px solid var(--border-bright);
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -2141,6 +2176,15 @@ input.input-code {
   border-color: var(--mint);
   background: var(--mint);
   color: var(--bg);
+}
+
+@media (min-width: 700px) {
+  .modal-sheet-wrap {
+    align-items: center;
+  }
+  .sheet-handle {
+    display: none;
+  }
 }
 
 

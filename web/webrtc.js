@@ -6,8 +6,17 @@
 import { VoiceEffectsProcessor } from "./voice-effects.js";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
+const BUILTIN_MIC_RE = /\b(earpiece|speakerphone|built[- ]?in|internal)\b/i;
 const HEADSET_LABEL_RE =
-  /bluetooth|headphone|headset|airpods|buds|earbud|earphone|wireless|usb|hands-free|наушник|гарнитур|блютуз/i;
+  /\b(bluetooth|airpods|buds|earbud|earbuds|earphone|earphones|headphones|headphone|wireless|usb|hands[- ]?free)\b|наушник|блютуз/i;
+
+function isHeadsetLabel(label) {
+  if (!label) return false;
+  if (BUILTIN_MIC_RE.test(label) && !/\b(bluetooth|airpods|buds|usb|wireless)\b/i.test(label)) {
+    return false;
+  }
+  return HEADSET_LABEL_RE.test(label);
+}
 
 function loadDevicePrefs() {
   try {
@@ -129,6 +138,8 @@ export class WebRtcVoiceEngine {
 
     this.watchdogTimer = null;
     this.deviceChangeTimer = null;
+    this.knownHeadsetInputIds = new Set();
+    this.signalQueues = new Map();
     this.boundDeviceChange = () => this.handleDeviceChange();
   }
 
@@ -212,8 +223,8 @@ export class WebRtcVoiceEngine {
         el.playsInline = true;
         el.setAttribute("playsinline", "");
         el.setAttribute("autoplay", "");
-        // Keep unmuted at tiny volume so iOS/Android keep the media session active
-        el.volume = 0.01;
+        // Tiny unmuted volume helps mobile browsers preserve background audio session without hiss
+        el.volume = 0.001;
         el.dataset.role = "keepalive";
         this.audioContainer.appendChild(el);
         this.keepAliveEl = el;
@@ -315,21 +326,27 @@ export class WebRtcVoiceEngine {
   // --- START / SHUTDOWN ---
   async start(requestMic = true) {
     this.isShuttingDown = false;
-    this.ensureAudioContext();
-    this.ensureKeepAlivePlaying();
-    this.setupMediaSession();
-
+    // Acquire mic FIRST before starting keep-alive / AudioContext so Android Chrome
+    // puts the call cleanly in VOICE_COMMUNICATION mode without routing conflicts.
     if (requestMic) {
       await this.tryAcquireMic({ deviceId: this.selectedInputId || "" });
     }
+    this.ensureAudioContext();
     this.initialized = true;
     this.setMuted(!this.hasMicPermission);
+    this.ensureKeepAlivePlaying();
+    this.setupMediaSession();
+
+    const initialDevices = await this.listAudioDevices();
+    this.knownHeadsetInputIds = new Set(
+      initialDevices.inputs.filter((d) => d.isHeadset).map((d) => d.deviceId)
+    );
 
     if (navigator.mediaDevices?.addEventListener) {
       navigator.mediaDevices.addEventListener("devicechange", this.boundDeviceChange);
     }
     this.startWatchdog();
-    this.notifyDevicesChanged();
+    this.onDevicesChanged?.(initialDevices);
     this.publishDiagnostics();
     return this.hasMicPermission;
   }
@@ -385,17 +402,19 @@ export class WebRtcVoiceEngine {
         meta.disconnectedAt = 0;
       }
 
-      const tooLongDisconnected = meta.disconnectedAt > 0 && now - meta.disconnectedAt >= 4500;
+      const tooLongDisconnected = meta.disconnectedAt > 0 && now - meta.disconnectedAt >= 8000;
       const isFailed = ice === "failed" || conn === "failed" || conn === "closed";
+      // Only send a gentle initial offer if BOTH peers are completely idle for >7s with no remote description
       const stuckWaitingOffer =
         !pc.remoteDescription &&
         pc.signalingState === "stable" &&
-        now - meta.createdAt >= 4500 &&
-        now - meta.lastRestartAt >= 6500;
+        !meta.makingOffer &&
+        now - meta.createdAt >= 7000 &&
+        now - meta.lastRestartAt >= 10000;
 
       if (isFailed || tooLongDisconnected) {
         healthChanged = true;
-        if (now - meta.lastRestartAt >= 6000) {
+        if (now - meta.lastRestartAt >= 10000) {
           this.restartPeerConnection(remoteUid, { iceRestart: true });
         }
       } else if (stuckWaitingOffer) {
@@ -446,25 +465,23 @@ export class WebRtcVoiceEngine {
       // 5. Rebind and replay every remote <audio> element (fixes frozen mobile decoders!)
       const playbackOk = await this.refreshRemotePlayback(forceRebind);
 
-      // 6. Restart unhealthy peers (or all peers if user tapped "Восстановить звук")
+      // 6. Restart only genuinely broken peers (or all peers on explicit manual recovery).
+      // Never restart a peer that is still completing its initial handshake!
       const now = Date.now();
       for (const [remoteUid, pc] of this.peerConnections.entries()) {
         const meta = this.getOrCreatePeerMeta(remoteUid);
-        const stream = this.remoteStreams.get(remoteUid);
-        const liveRemoteTracks = stream
-          ? stream.getAudioTracks().filter((t) => t.readyState === "live")
-          : [];
-        const unhealthy =
+        const ice = pc.iceConnectionState;
+        const conn = pc.connectionState;
+        const broken =
           forceIceRestart ||
-          pc.iceConnectionState === "failed" ||
-          pc.iceConnectionState === "disconnected" ||
-          pc.connectionState === "failed" ||
-          pc.connectionState === "disconnected" ||
-          pc.connectionState === "closed" ||
-          !pc.remoteDescription ||
-          liveRemoteTracks.length === 0;
+          ice === "failed" ||
+          conn === "failed" ||
+          conn === "closed" ||
+          ((ice === "disconnected" || conn === "disconnected") &&
+            meta.disconnectedAt > 0 &&
+            now - meta.disconnectedAt >= 5000);
 
-        if (unhealthy && (forceIceRestart || now - meta.lastRestartAt >= 3000)) {
+        if (broken && (forceIceRestart || now - meta.lastRestartAt >= 8000)) {
           await this.restartPeerConnection(remoteUid, { iceRestart: true });
         }
       }
@@ -498,14 +515,14 @@ export class WebRtcVoiceEngine {
       const inputs = rawInputs.map((d, idx) => ({
         deviceId: d.deviceId,
         label: d.label || (d.deviceId === "default" ? "Микрофон по умолчанию" : `Микрофон ${idx + 1}`),
-        isHeadset: HEADSET_LABEL_RE.test(d.label || ""),
+        isHeadset: isHeadsetLabel(d.label || ""),
       }));
       const outputs = rawOutputs.map((d, idx) => ({
         deviceId: d.deviceId,
         label:
           d.label ||
           (d.deviceId === "default" ? "Динамик / наушники по умолчанию" : `Выход звука ${idx + 1}`),
-        isHeadset: HEADSET_LABEL_RE.test(d.label || ""),
+        isHeadset: isHeadsetLabel(d.label || ""),
       }));
 
       const hasHeadsetConnected =
@@ -555,6 +572,25 @@ export class WebRtcVoiceEngine {
         this.onNotice?.("Наушники отключены — звук переведён на устройство по умолчанию");
       }
 
+      // Auto-connect newly plugged Bluetooth/USB headset microphone when user is on default
+      const currentHeadsets = info.inputs.filter((d) => d.isHeadset);
+      const newlyConnectedHeadset = currentHeadsets.find(
+        (d) => d.deviceId && d.deviceId !== "default" && !this.knownHeadsetInputIds.has(d.deviceId)
+      );
+      this.knownHeadsetInputIds = new Set(currentHeadsets.map((d) => d.deviceId));
+
+      if (newlyConnectedHeadset && !this.selectedInputId && this.hasMicPermission) {
+        const wasMuted = this.isMuted;
+        const ok = await this.tryAcquireMic({
+          deviceId: newlyConnectedHeadset.deviceId,
+          allowFallback: true,
+        });
+        if (ok) {
+          this.setMuted(wasMuted);
+          this.onNotice?.("Гарнитура подключена");
+        }
+      }
+
       // If preferred mic was unplugged or current mic track died, smoothly re-acquire default mic
       const selectedInputMissing =
         this.selectedInputId &&
@@ -569,7 +605,7 @@ export class WebRtcVoiceEngine {
           const ok = await this.tryAcquireMic({ deviceId: "", allowFallback: true });
           if (ok) this.setMuted(wasMuted);
         }
-        this.onNotice?.("Микрофон гарнитуры отключён — переключено на стандартный");
+        this.onNotice?.("Гарнитура отключена — микрофон переведён на телефон");
       } else if (
         this.hasMicPermission &&
         (!this.localAudioTrack || this.localAudioTrack.readyState === "ended")
@@ -582,11 +618,11 @@ export class WebRtcVoiceEngine {
         if (ok) this.setMuted(wasMuted);
       }
 
-      // Re-apply output sink & unfreeze playback after headset plug/unplug
+      // Re-apply output sink gently without pausing/wiping active streams
       await this.applySinkIdToAll(this.selectedOutputId);
-      await this.refreshRemotePlayback(true);
-      this.notifyDevicesChanged();
-    }, 400);
+      await this.refreshRemotePlayback(false);
+      this.onDevicesChanged?.(info);
+    }, 500);
   }
 
   async applySinkIdToElement(el, sinkId) {
@@ -1029,7 +1065,12 @@ export class WebRtcVoiceEngine {
       this.publishDiagnostics();
     };
 
-    pc.onsignalingstatechange = () => this.publishDiagnostics();
+    pc.onsignalingstatechange = () => {
+      if (pc.signalingState === "stable") {
+        meta.ignoreOffer = false;
+      }
+      this.publishDiagnostics();
+    };
 
     pc.ontrack = (event) => {
       const track = event.track;
@@ -1038,7 +1079,7 @@ export class WebRtcVoiceEngine {
         event.streams && event.streams[0] ? event.streams[0] : new MediaStream([track]);
       track.onunmute = () => {
         if (this.isShuttingDown) return;
-        this.attachRemoteStream(remoteUid, stream, true);
+        this.attachRemoteStream(remoteUid, stream, false);
       };
       this.attachRemoteStream(remoteUid, stream, false);
     };
@@ -1144,11 +1185,22 @@ export class WebRtcVoiceEngine {
     }
   }
 
-  // W3C Perfect Negotiation signal handler
-  async handleIncomingSignal(signal) {
+  // Serialized per-peer W3C Perfect Negotiation signal handler
+  handleIncomingSignal(signal) {
     if (!this.initialized || this.isShuttingDown || !signal || !signal.fromUid || signal.fromUid === this.myUid) {
-      return;
+      return Promise.resolve();
     }
+    const remoteUid = signal.fromUid;
+    const prev = this.signalQueues.get(remoteUid) || Promise.resolve();
+    const next = prev
+      .then(() => this.processIncomingSignal(signal))
+      .catch((err) => console.warn("signal queue error:", remoteUid, err));
+    this.signalQueues.set(remoteUid, next);
+    return next;
+  }
+
+  async processIncomingSignal(signal) {
+    if (!this.initialized || this.isShuttingDown) return;
     const remoteUid = signal.fromUid;
 
     if (signal.kind === "bye") {
@@ -1176,6 +1228,7 @@ export class WebRtcVoiceEngine {
           await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
         }
         await pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: signal.sdp }));
+        meta.ignoreOffer = false;
         await this.flushPendingIce(remoteUid, pc);
         await this.createAndSendAnswer(remoteUid, pc);
       } catch (err) {
@@ -1187,8 +1240,10 @@ export class WebRtcVoiceEngine {
     if (signal.kind === "answer" && signal.sdp) {
       const pc = this.peerConnections.get(remoteUid);
       if (!pc || pc.signalingState !== "have-local-offer") return;
+      const meta = this.getOrCreatePeerMeta(remoteUid);
       try {
         await pc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: signal.sdp }));
+        meta.ignoreOffer = false;
         await this.flushPendingIce(remoteUid, pc);
       } catch (err) {
         console.warn("handle answer failed:", remoteUid, err);
@@ -1266,6 +1321,7 @@ export class WebRtcVoiceEngine {
 
   closePeer(remoteUid) {
     this.pendingIce.delete(remoteUid);
+    this.signalQueues.delete(remoteUid);
     this.speakingMap.delete(remoteUid);
     this.remoteStreams.delete(remoteUid);
     this.peerMeta.delete(remoteUid);

@@ -34,30 +34,12 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { WebRtcVoiceEngine } from "./webrtc.js";
 import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js";
-import { RoomGamesController } from "./games.js";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const ROOM_TTL_HOURS = 12;
 const PROFILE_STORAGE_KEY = "voice_room_web_profile_v1";
-const KEEP_SCREEN_ON_KEY = "voice_room_keep_screen_on_v1";
-
-function loadKeepScreenOn() {
-  try {
-    return localStorage.getItem(KEEP_SCREEN_ON_KEY) === "1";
-  } catch (_) {
-    return false;
-  }
-}
-
-function saveKeepScreenOn(enabled) {
-  try {
-    localStorage.setItem(KEEP_SCREEN_ON_KEY, enabled ? "1" : "0");
-  } catch (_) {
-    // ignore storage errors
-  }
-}
 
 const AVATAR_PALETTE = [
   "#4F9DA6",
@@ -313,15 +295,14 @@ const state = {
   speakingTimer: null,
   speakingUids: new Set(),
   voiceEngine: null,
-  games: null,
   signalingStatus: "idle",
   lastError: null,
   voiceEffect: "normal",
   voiceMonitor: false,
   isBusy: false,
   isLeaving: false,
-  keepScreenOn: loadKeepScreenOn(),
   wakeLock: null,
+  wasHidden: false,
   peerHealth: { total: 0, connected: 0, reconnecting: 0 },
   audioDevices: null,
   lastRecoveryAt: 0,
@@ -467,25 +448,6 @@ function init() {
   const inApp = isLikelyInAppBrowser();
   $("in-app-browser-banner").classList.toggle("hidden", !inApp);
   $("btn-copy-site-link").classList.toggle("hidden", !(inApp || (!sameOriginNow && isIosDevice())));
-
-  state.games = new RoomGamesController({
-    db: state.db,
-    getUser: () => state.user,
-    getProfile: () => state.profile,
-    getParticipants: () => state.participants,
-    showToast,
-    onSendSystemMessage: (text) => {
-      if (state.roomCode && state.user) {
-        sendSystemMessage(state.roomCode, state.user.uid, state.profile.nickname || "Игры", text);
-      }
-    },
-    onActiveChange: (activeId) => {
-      const btn = $("btn-games");
-      const dot = $("games-active-dot");
-      if (btn) btn.classList.toggle("active", Boolean(activeId));
-      if (dot) dot.classList.toggle("hidden", !activeId);
-    },
-  });
 
   renderVoiceEffectsGrid();
   wireEvents();
@@ -963,7 +925,6 @@ function enterRoomScreen(roomCode, engine) {
   updateVoiceEffectUI();
   updateAudioHealthUI();
   updateAudioSettingsButtonUI();
-  syncWakeLockUI();
   setActiveTab("participants");
 
   // Update URL query param for easy copying/refreshing
@@ -973,11 +934,9 @@ function enterRoomScreen(roomCode, engine) {
 
   showScreen("room");
   startRoomListeners(roomCode);
-  state.games?.attach(roomCode);
   startHeartbeatAndSpeakingLoops(roomCode);
-  if (state.keepScreenOn) {
-    requestWakeLock();
-  }
+  // Automatically keep the screen awake while inside a room
+  requestWakeLock();
   engine.listAudioDevices?.().then((info) => {
     if (state.voiceEngine !== engine) return;
     state.audioDevices = info;
@@ -1033,7 +992,6 @@ function startRoomListeners(roomCode) {
         const tabLabel = $("tab-participants-label");
         if (tabLabel) tabLabel.textContent = `Участники (${Math.max(1, list.length)})`;
         renderParticipants();
-        state.games?.onParticipantsChanged();
       },
       (err) => {
         console.warn("Participants listener error:", err);
@@ -1205,10 +1163,6 @@ function updateMicControlsUI() {
     : muted
       ? "Включить"
       : "Выключить";
-  const gMicBtn = $("btn-games-mic");
-  if (gMicBtn) gMicBtn.classList.toggle("muted", muted);
-  $("games-mic-on")?.classList.toggle("hidden", muted);
-  $("games-mic-off")?.classList.toggle("hidden", !muted);
   updateRoomStatusUI();
 }
 
@@ -1246,56 +1200,29 @@ function updateRoomStatusUI() {
   if (pill) pill.classList.toggle("mint", pillMint);
 }
 
-// --- WAKE LOCK (KEEP SCREEN ON) ---
+// --- WAKE LOCK (AUTOMATICALLY KEEP SCREEN ON IN ROOM) ---
 function isWakeLockSupported() {
   return Boolean(navigator.wakeLock && typeof navigator.wakeLock.request === "function");
 }
 
-function syncWakeLockUI() {
-  const toggle = $("toggle-wake-lock");
-  const hint = $("wake-lock-hint");
-  const supported = isWakeLockSupported();
-  if (toggle) {
-    toggle.checked = Boolean(state.keepScreenOn && supported);
-    toggle.disabled = !supported;
-  }
-  if (hint) {
-    if (!supported) {
-      hint.textContent = "Этот браузер не поддерживает удержание экрана (используется автовосстановление звука)";
-    } else if (state.keepScreenOn && state.wakeLock) {
-      hint.textContent = "Экран не погаснет, пока открыта комната";
-    } else if (state.keepScreenOn) {
-      hint.textContent = "Активируется автоматически при возврате в комнату";
-    } else {
-      hint.textContent = "Помогает не терять звук на телефоне при долгом разговоре";
-    }
-  }
-}
-
 async function requestWakeLock() {
-  if (!state.roomCode || !state.keepScreenOn || !isWakeLockSupported()) {
-    syncWakeLockUI();
-    return false;
-  }
+  if (!state.roomCode || !isWakeLockSupported()) return false;
   if (document.visibilityState !== "visible") return false;
-  if (state.wakeLock && !state.wakeLock.released) {
-    syncWakeLockUI();
-    return true;
-  }
+  if (state.wakeLock && !state.wakeLock.released) return true;
   try {
     const sentinel = await navigator.wakeLock.request("screen");
     state.wakeLock = sentinel;
     sentinel.addEventListener("release", () => {
       if (state.wakeLock === sentinel) {
         state.wakeLock = null;
-        syncWakeLockUI();
+        updateAudioHealthUI();
       }
     });
-    syncWakeLockUI();
+    updateAudioHealthUI();
     return true;
   } catch (_) {
     state.wakeLock = null;
-    syncWakeLockUI();
+    updateAudioHealthUI();
     return false;
   }
 }
@@ -1310,23 +1237,37 @@ async function releaseWakeLock() {
       // ignore release errors
     }
   }
-  syncWakeLockUI();
 }
 
-// --- AUDIO DEVICES, HEADPHONES & RECOVERY UI ---
+// --- AUDIO DEVICES, HEADPHONES & MINIMAL STATUS UI ---
 function updateAudioHealthUI() {
   const el = $("audio-health-text");
+  const dot = $("audio-health-dot");
   if (!el) return;
   const h = state.peerHealth || { total: 0, connected: 0, reconnecting: 0 };
+  const awake = Boolean(state.wakeLock && !state.wakeLock.released);
+  let text = "Авто";
+  let dotCls = "dot-mint";
+
   if (!state.roomCode) {
-    el.textContent = "Защита фона активна";
+    text = "Авто";
+    dotCls = "dot-muted";
   } else if (h.reconnecting > 0) {
-    el.textContent = `Переподключение аудио (${h.connected}/${h.total})…`;
+    text = `Переподключение ${h.connected}/${h.total}`;
+    dotCls = "dot-amber";
+  } else if (h.total > 0 && h.connected < h.total) {
+    text = `Связь ${h.connected}/${h.total}`;
+    dotCls = "dot-amber";
   } else if (h.total > 0) {
-    el.textContent = `Защита фона активна · Аудиосвязь ${h.connected}/${h.total}`;
+    text = awake ? `Связь ${h.connected}/${h.total} · экран активен` : `Связь ${h.connected}/${h.total}`;
+    dotCls = "dot-mint";
   } else {
-    el.textContent = "Защита фона активна · Ожидание собеседников";
+    text = awake ? "Готово · экран активен" : "Авто";
+    dotCls = "dot-mint";
   }
+
+  el.textContent = text;
+  if (dot) dot.className = `status-dot ${dotCls}`;
 }
 
 function updateAudioSettingsButtonUI() {
@@ -1343,8 +1284,8 @@ function updateAudioSettingsButtonUI() {
 function makeDeviceIconSvg(isHeadset, isOutput) {
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("width", "18");
-  svg.setAttribute("height", "18");
+  svg.setAttribute("width", "17");
+  svg.setAttribute("height", "17");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
@@ -1387,12 +1328,12 @@ function makeDeviceIconSvg(isHeadset, isOutput) {
 function makeCheckSvg() {
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
-  svg.setAttribute("width", "12");
-  svg.setAttribute("height", "12");
+  svg.setAttribute("width", "11");
+  svg.setAttribute("height", "11");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "3.2");
+  svg.setAttribute("stroke-width", "3.4");
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   svg.setAttribute("aria-hidden", "true");
@@ -1421,7 +1362,7 @@ function createDeviceCard({ label, isSelected, isHeadset, isOutput, onSelect }) 
   if (isHeadset) {
     const tag = document.createElement("span");
     tag.className = "device-tag";
-    tag.textContent = "Гарнитура";
+    tag.textContent = "BT/USB";
     left.appendChild(tag);
   }
 
@@ -1437,61 +1378,39 @@ function createDeviceCard({ label, isSelected, isHeadset, isOutput, onSelect }) 
   return btn;
 }
 
-async function refreshAudioDevices(showFeedback = false) {
+async function refreshAudioDevices() {
   const engine = state.voiceEngine;
   if (!engine) return;
   const info = await engine.listAudioDevices();
   state.audioDevices = info;
   updateAudioSettingsButtonUI();
   renderAudioDevicesUI();
-  if (showFeedback) {
-    showToast(info.hasHeadsetConnected ? "Список устройств обновлён · гарнитура найдена" : "Список устройств обновлён");
-  }
 }
 
 function renderAudioDevicesUI() {
+  const outSection = $("audio-output-section");
   const outList = $("audio-output-list");
   const outNote = $("audio-output-note");
   const inList = $("audio-input-list");
-  if (!outList || !outNote || !inList) return;
+  if (!outSection || !outList || !outNote || !inList) return;
 
   const info = state.audioDevices;
   outList.replaceChildren();
   inList.replaceChildren();
 
   if (!info) {
-    const loading = document.createElement("p");
-    loading.className = "hint-text";
-    loading.textContent = "Поиск подключённых устройств…";
-    inList.appendChild(loading);
-    outNote.classList.add("hidden");
+    outSection.classList.add("hidden");
+    outNote.textContent = "Поиск устройств…";
     return;
   }
 
-  // Output devices (Headphones / Bluetooth / Speaker)
-  if (!info.outputSelectionSupported) {
-    outNote.classList.remove("hidden");
-    outNote.textContent = isIosDevice()
-      ? "На iPhone/iPad выбор наушников и AirPods делается через Пункт управления (иконка AirPlay). Подключённая гарнитура подхватывается автоматически."
-      : "Этот браузер не позволяет вручную менять динамик — подключённые наушники или Bluetooth-гарнитура используются системой автоматически.";
-  } else {
+  // Output devices (only shown when browser supports manual switching)
+  if (info.outputSelectionSupported && info.outputs.length > 0) {
+    outSection.classList.remove("hidden");
     const hasDefaultOut = info.outputs.some((d) => d.deviceId === "default");
-    const outItems = [];
-    if (!hasDefaultOut) {
-      outItems.push({
-        deviceId: "",
-        label: "По умолчанию (как в системе)",
-        isHeadset: false,
-      });
-    }
-    for (const d of info.outputs) {
-      outItems.push(d);
-    }
-
-    outNote.classList.toggle("hidden", info.outputs.length > 0);
-    if (info.outputs.length === 0) {
-      outNote.textContent = "Подключите наушники или Bluetooth-гарнитуру и нажмите «Обновить».";
-    }
+    const outItems = hasDefaultOut
+      ? info.outputs
+      : [{ deviceId: "", label: "По умолчанию", isHeadset: false }, ...info.outputs];
 
     for (const dev of outItems) {
       const selected =
@@ -1506,35 +1425,33 @@ function renderAudioDevicesUI() {
           onSelect: async () => {
             const targetId = dev.deviceId === "default" ? "" : dev.deviceId;
             const ok = await state.voiceEngine?.setOutputDevice(targetId);
-            showToast(ok ? `Звук: ${dev.label}` : "Не удалось переключить вывод звука");
+            showToast(ok ? `Звук: ${dev.label}` : "Не удалось переключить вывод");
             renderAudioDevicesUI();
           },
         })
       );
     }
+    outNote.textContent = "Фон и экран удерживаются автоматически";
+  } else {
+    outSection.classList.add("hidden");
+    outNote.textContent = isIosDevice()
+      ? "Наушники (AirPlay) и защита фона работают автоматически"
+      : "Наушники и защита фона работают автоматически";
   }
 
   // Input devices (Microphones)
   if (!info.inputs.length) {
     const empty = document.createElement("p");
     empty.className = "hint-text";
-    empty.textContent = "Микрофоны не найдены. Проверьте разрешение браузера.";
+    empty.textContent = "Микрофон не найден";
     inList.appendChild(empty);
     return;
   }
 
   const hasDefaultIn = info.inputs.some((d) => d.deviceId === "default");
-  const inItems = [];
-  if (!hasDefaultIn) {
-    inItems.push({
-      deviceId: "",
-      label: "Микрофон по умолчанию",
-      isHeadset: false,
-    });
-  }
-  for (const d of info.inputs) {
-    inItems.push(d);
-  }
+  const inItems = hasDefaultIn
+    ? info.inputs
+    : [{ deviceId: "", label: "Авто (по умолчанию)", isHeadset: false }, ...info.inputs];
 
   for (const dev of inItems) {
     const selected =
@@ -1855,7 +1772,6 @@ function cleanupRoomLocalOnly() {
     state.voiceEngine.shutdown();
     state.voiceEngine = null;
   }
-  state.games?.detach();
   state.roomCode = null;
   state.room = null;
   state.participants = [];
@@ -1863,6 +1779,7 @@ function cleanupRoomLocalOnly() {
   state.signalingStatus = "idle";
   state.voiceEffect = "normal";
   state.voiceMonitor = false;
+  state.wasHidden = false;
   state.peerHealth = { total: 0, connected: 0, reconnecting: 0 };
   state.audioDevices = null;
   releaseWakeLock();
@@ -1997,40 +1914,18 @@ function wireEvents() {
   $("btn-audio-settings").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
     updateAudioHealthUI();
-    syncWakeLockUI();
     renderAudioDevicesUI();
     $("modal-audio-settings").classList.remove("hidden");
-    refreshAudioDevices(false);
+    refreshAudioDevices();
   });
   $("btn-close-audio").addEventListener("click", () => $("modal-audio-settings").classList.add("hidden"));
   $("modal-audio-settings").addEventListener("click", (e) => {
     if (e.target === $("modal-audio-settings")) $("modal-audio-settings").classList.add("hidden");
   });
-  $("btn-refresh-devices").addEventListener("click", () => refreshAudioDevices(true));
-  $("btn-recover-audio").addEventListener("click", () => triggerAudioRecovery("manual", true));
-  $("toggle-wake-lock").addEventListener("change", async (e) => {
-    const enabled = Boolean(e.target.checked);
-    state.keepScreenOn = enabled;
-    saveKeepScreenOn(enabled);
-    if (enabled) {
-      const ok = await requestWakeLock();
-      showToast(ok ? "Экран не будет гаснуть во время звонка" : "Включено (удержание экрана недоступно в этом режиме)");
-    } else {
-      await releaseWakeLock();
-      showToast("Экран может гаснуть как обычно");
-    }
+  $("btn-recover-audio").addEventListener("click", async () => {
+    await triggerAudioRecovery("manual", true);
+    await refreshAudioDevices();
   });
-
-  $("btn-games").addEventListener("click", () => {
-    state.voiceEngine?.unlockAudio();
-    state.games?.openModal();
-  });
-  $("btn-close-games").addEventListener("click", () => state.games?.closeModal());
-  $("btn-games-back").addEventListener("click", () => state.games?.setView("hub"));
-  $("modal-games").addEventListener("click", (e) => {
-    if (e.target === $("modal-games")) state.games?.closeModal();
-  });
-  $("btn-games-mic").addEventListener("click", () => $("btn-toggle-mic").click());
 
   $("tab-participants").addEventListener("click", () => setActiveTab("participants"));
   $("tab-chat").addEventListener("click", () => setActiveTab("chat"));
@@ -2084,25 +1979,25 @@ function wireEvents() {
     { passive: true }
   );
 
-  // Automatic background / screen-off / network recovery
-  const handleReturnVisible = (reason) => {
-    if (!state.roomCode || !state.voiceEngine) return;
-    if (document.visibilityState === "visible") {
-      triggerAudioRecovery(reason, false);
-      if (state.keepScreenOn) requestWakeLock();
-    }
-  };
-
+  // Automatic background / screen-off / network recovery.
+  // NOTE: Do NOT hook window.focus because it fires when closing mic permission popups
+  // and would interrupt initial WebRTC negotiation!
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      handleReturnVisible("visible");
+    if (document.visibilityState === "hidden") {
+      state.wasHidden = true;
+      return;
+    }
+    if (!state.roomCode || !state.voiceEngine) return;
+    requestWakeLock();
+    if (state.wasHidden) {
+      state.wasHidden = false;
+      triggerAudioRecovery("visible", false);
     }
   });
-  window.addEventListener("pageshow", () => {
-    handleReturnVisible("pageshow");
-  });
-  window.addEventListener("focus", () => {
-    handleReturnVisible("focus");
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted || !state.roomCode || !state.voiceEngine) return;
+    requestWakeLock();
+    triggerAudioRecovery("pageshow", false);
   });
   window.addEventListener("online", () => {
     if (state.roomCode && state.voiceEngine) {

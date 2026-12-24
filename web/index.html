@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=9" />
+  <link rel="stylesheet" href="./styles.css?v=10" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -339,20 +339,6 @@
         </div>
 
         <div class="dock-item">
-          <button id="btn-games" class="dock-circle dock-games" type="button" aria-label="Мини-игры">
-            <span id="games-active-dot" class="dock-live-dot hidden" aria-hidden="true"></span>
-            <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="6" y1="12" x2="10" y2="12"/>
-              <line x1="8" y1="10" x2="8" y2="14"/>
-              <line x1="15" y1="13" x2="15.01" y2="13"/>
-              <line x1="18" y1="11" x2="18.01" y2="11"/>
-              <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>
-            </svg>
-          </button>
-          <span class="dock-label">Игры</span>
-        </div>
-
-        <div class="dock-item">
           <button id="btn-leave-room" class="dock-circle dock-danger" type="button" aria-label="Покинуть комнату">
             <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/>
@@ -414,104 +400,49 @@
     </div>
   </div>
 
-  <!-- Audio Devices & Background Protection Modal -->
-  <div id="modal-audio-settings" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-audio-title">
-    <div class="modal-card modal-card-lg">
+  <!-- Minimal Audio Sheet -->
+  <div id="modal-audio-settings" class="modal modal-sheet-wrap hidden" role="dialog" aria-modal="true" aria-labelledby="modal-audio-title">
+    <div class="modal-card modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
       <div class="modal-header">
-        <div>
-          <h2 id="modal-audio-title" class="title-lg">Звук и наушники</h2>
-          <p class="subtitle-sm">Гарнитура, микрофон и работа в фоне</p>
-        </div>
-        <button id="btn-close-audio" class="icon-btn" type="button" aria-label="Закрыть">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"/>
-            <line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
-      </div>
-
-      <div class="audio-status-box">
-        <div class="audio-status-info">
-          <span id="audio-health-text" class="audio-status-title">Защита фона активна</span>
-          <span class="hint-text">Если после блокировки экрана звук пропал — нажми кнопку ниже</span>
-        </div>
-        <button id="btn-recover-audio" class="btn btn-primary btn-sm" type="button">Восстановить звук</button>
-      </div>
-
-      <label class="fx-monitor-row">
-        <div class="fx-monitor-copy">
-          <strong>Не гасить экран во время звонка</strong>
-          <span id="wake-lock-hint" class="hint-text">Помогает не терять звук на телефоне при долгом разговоре</span>
-        </div>
-        <input id="toggle-wake-lock" type="checkbox" class="fx-switch" />
-      </label>
-
-      <div class="audio-section">
-        <div class="audio-section-head">
-          <span class="eyebrow eyebrow-primary">НАУШНИКИ / ВЫВОД ЗВУКА</span>
-          <button id="btn-refresh-devices" class="btn btn-ghost btn-xs" type="button">Обновить</button>
-        </div>
-        <div id="audio-output-list" class="device-list" role="radiogroup" aria-label="Устройство вывода звука"></div>
-        <p id="audio-output-note" class="hint-text hidden"></p>
-      </div>
-
-      <div class="audio-section">
-        <div class="audio-section-head">
-          <span class="eyebrow eyebrow-primary">МИКРОФОН</span>
-        </div>
-        <div id="audio-input-list" class="device-list" role="radiogroup" aria-label="Выбор микрофона"></div>
-      </div>
-
-      <p class="hint-text">
-        Совет: для самой стабильной работы в фоне добавь сайт на главный экран («На экран Домой») и не закрывай вкладку с комнатой.
-      </p>
-    </div>
-  </div>
-
-  <!-- Mini-Games Modal -->
-  <div id="modal-games" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="games-modal-title">
-    <div class="modal-card modal-card-games">
-      <div class="modal-header games-modal-header">
-        <div class="games-header-left">
-          <button id="btn-games-back" class="icon-btn hidden" type="button" aria-label="Назад к играм">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="15 18 9 12 15 6"/>
-            </svg>
-          </button>
-          <div class="games-header-titles">
-            <h2 id="games-modal-title" class="title-lg ellipsis">Мини-игры</h2>
-            <p id="games-modal-subtitle" class="subtitle-sm ellipsis">Играйте вместе прямо во время разговора</p>
-          </div>
+        <div class="audio-sheet-title-row">
+          <h2 id="modal-audio-title" class="title-md">Звук</h2>
+          <span id="audio-health-chip" class="status-pill audio-health-chip">
+            <span id="audio-health-dot" class="status-dot dot-mint" aria-hidden="true"></span>
+            <span id="audio-health-text">Авто</span>
+          </span>
         </div>
         <div class="header-actions">
-          <button id="btn-games-mic" class="icon-btn games-mic-btn" type="button" title="Переключить микрофон" aria-label="Переключить микрофон">
-            <svg id="games-mic-on" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-              <line x1="12" y1="19" x2="12" y2="23"/>
-              <line x1="8" y1="23" x2="16" y2="23"/>
-            </svg>
-            <svg id="games-mic-off" class="hidden" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="1" y1="1" x2="23" y2="23"/>
-              <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/>
-              <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/>
-              <line x1="12" y1="19" x2="12" y2="23"/>
-              <line x1="8" y1="23" x2="16" y2="23"/>
+          <button id="btn-recover-audio" class="icon-btn icon-btn-sm" type="button" title="Обновить звук и устройства" aria-label="Обновить звук и устройства">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"/>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
             </svg>
           </button>
-          <button id="btn-close-games" class="icon-btn" type="button" aria-label="Свернуть игры">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button id="btn-close-audio" class="icon-btn icon-btn-sm" type="button" aria-label="Закрыть">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="18" y1="6" x2="6" y2="18"/>
               <line x1="6" y1="6" x2="18" y2="18"/>
             </svg>
           </button>
         </div>
       </div>
-      <div id="games-body" class="games-body"></div>
+
+      <div id="audio-output-section" class="audio-section hidden">
+        <span class="audio-mini-label">Наушники</span>
+        <div id="audio-output-list" class="device-list" role="radiogroup" aria-label="Устройство вывода звука"></div>
+      </div>
+
+      <div class="audio-section">
+        <span class="audio-mini-label">Микрофон</span>
+        <div id="audio-input-list" class="device-list" role="radiogroup" aria-label="Выбор микрофона"></div>
+      </div>
+
+      <p id="audio-output-note" class="audio-auto-note"></p>
     </div>
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=9"></script>
+  <script type="module" src="./app.js?v=10"></script>
 </body>
 </html>
