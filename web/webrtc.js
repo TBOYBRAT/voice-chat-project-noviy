@@ -41,44 +41,8 @@ function saveDevicePrefs(inputId, outputId) {
   }
 }
 
-// Generates a tiny 1-second silent 8kHz mono 16-bit PCM WAV data URL.
-// Keeps mobile browsers' media session alive during screen-off / app-switch.
-function createSilentWavDataUrl() {
-  const sampleRate = 8000;
-  const numSamples = sampleRate; // 1 second
-  const dataSize = numSamples * 2;
-  const buffer = new ArrayBuffer(44 + dataSize);
-  const view = new DataView(buffer);
-
-  const writeStr = (offset, str) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + dataSize, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // PCM format
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // byte rate
-  view.setUint16(32, 2, true); // block align
-  view.setUint16(34, 16, true); // bits per sample
-  writeStr(36, "data");
-  view.setUint32(40, dataSize, true);
-  // PCM samples stay all zeros (pure silence)
-
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return `data:audio/wav;base64,${btoa(binary)}`;
-}
-
-let cachedSilentWavUrl = null;
-function getSilentWavUrl() {
-  if (!cachedSilentWavUrl) cachedSilentWavUrl = createSilentWavDataUrl();
-  return cachedSilentWavUrl;
-}
+// Note: Synthetic looping WAV keep-alive removed intentionally because on
+// Samsung/Android Chrome it forces STREAM_MUSIC audio focus and can silence WebRTC calls.
 
 export class WebRtcVoiceEngine {
   constructor({
@@ -134,7 +98,10 @@ export class WebRtcVoiceEngine {
     this.localAnalyser = null;
     this.localAnalyserSource = null;
     this.remoteAnalysers = new Map();
-    this.keepAliveEl = null;
+    this.localRms = 0;
+    this.signalsSent = 0;
+    this.signalsReceived = 0;
+    this.lastError = "";
 
     this.watchdogTimer = null;
     this.deviceChangeTimer = null;
@@ -161,7 +128,7 @@ export class WebRtcVoiceEngine {
     );
   }
 
-  // --- MEDIA SESSION & KEEP-ALIVE (helps mobile OS keep call alive in background) ---
+  // --- MEDIA SESSION (lightweight metadata only; no hijacked WAV audio focus) ---
   setupMediaSession() {
     try {
       if (!("mediaSession" in navigator)) return;
@@ -169,31 +136,9 @@ export class WebRtcVoiceEngine {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: this.roomCode ? `Комната ${this.roomCode}` : "Голосовая комната",
           artist: "Voice Room",
-          album: "Активный голосовой звонок",
         });
       }
       navigator.mediaSession.playbackState = "playing";
-      const safeSet = (action, handler) => {
-        try {
-          navigator.mediaSession.setActionHandler(action, handler);
-        } catch (_) {
-          // action not supported on this browser
-        }
-      };
-      safeSet("play", () => {
-        this.recoverAudio("mediasession_play", { forceRebind: false });
-        try {
-          navigator.mediaSession.playbackState = "playing";
-        } catch (_) {}
-      });
-      // Prevent accidental Bluetooth single-tap from silencing the voice call
-      safeSet("pause", () => {
-        this.ensureKeepAlivePlaying();
-        this.refreshRemotePlayback(false);
-        try {
-          navigator.mediaSession.playbackState = "playing";
-        } catch (_) {}
-      });
     } catch (_) {
       // ignore unsupported MediaSession quirks
     }
@@ -204,50 +149,15 @@ export class WebRtcVoiceEngine {
       if (!("mediaSession" in navigator)) return;
       navigator.mediaSession.playbackState = "none";
       navigator.mediaSession.metadata = null;
-      for (const action of ["play", "pause"]) {
-        try {
-          navigator.mediaSession.setActionHandler(action, null);
-        } catch (_) {}
-      }
     } catch (_) {}
   }
 
   ensureKeepAlivePlaying() {
-    try {
-      if (!this.audioContainer || this.isShuttingDown) return;
-      if (!this.keepAliveEl) {
-        const el = document.createElement("audio");
-        el.src = getSilentWavUrl();
-        el.loop = true;
-        el.autoplay = true;
-        el.playsInline = true;
-        el.setAttribute("playsinline", "");
-        el.setAttribute("autoplay", "");
-        // Tiny unmuted volume helps mobile browsers preserve background audio session without hiss
-        el.volume = 0.001;
-        el.dataset.role = "keepalive";
-        this.audioContainer.appendChild(el);
-        this.keepAliveEl = el;
-        this.applySinkIdToElement(el, this.selectedOutputId);
-      }
-      if (this.keepAliveEl.paused) {
-        this.keepAliveEl.play().catch(() => {});
-      }
-    } catch (_) {
-      // ignore
-    }
+    // Intentionally no-op: real WebRTC audio keeps the call active without audio-focus conflicts.
   }
 
   stopKeepAlive() {
-    if (this.keepAliveEl) {
-      try {
-        this.keepAliveEl.pause();
-        this.keepAliveEl.removeAttribute("src");
-        this.keepAliveEl.load();
-      } catch (_) {}
-      this.keepAliveEl.remove();
-      this.keepAliveEl = null;
-    }
+    // Intentionally no-op.
   }
 
   // --- AUDIO CONTEXT ---
@@ -281,8 +191,6 @@ export class WebRtcVoiceEngine {
 
   unlockAudio() {
     this.ensureAudioContext();
-    this.ensureKeepAlivePlaying();
-    this.setupMediaSession();
     return this.refreshRemotePlayback(false);
   }
 
@@ -326,15 +234,15 @@ export class WebRtcVoiceEngine {
   // --- START / SHUTDOWN ---
   async start(requestMic = true) {
     this.isShuttingDown = false;
-    // Acquire mic FIRST before starting keep-alive / AudioContext so Android Chrome
-    // puts the call cleanly in VOICE_COMMUNICATION mode without routing conflicts.
+    this.lastError = "";
+    this.signalsSent = 0;
+    this.signalsReceived = 0;
     if (requestMic) {
       await this.tryAcquireMic({ deviceId: this.selectedInputId || "" });
     }
     this.ensureAudioContext();
     this.initialized = true;
     this.setMuted(!this.hasMicPermission);
-    this.ensureKeepAlivePlaying();
     this.setupMediaSession();
 
     const initialDevices = await this.listAudioDevices();
@@ -653,7 +561,6 @@ export class WebRtcVoiceEngine {
     for (const el of this.remoteAudioElements.values()) {
       tasks.push(this.applySinkIdToElement(el, sinkId));
     }
-    if (this.keepAliveEl) tasks.push(this.applySinkIdToElement(this.keepAliveEl, sinkId));
     tasks.push(this.applySinkIdToAudioContext(sinkId));
     const results = await Promise.all(tasks);
     return results.some(Boolean);
@@ -670,9 +577,6 @@ export class WebRtcVoiceEngine {
     for (const el of this.remoteAudioElements.values()) {
       const applied = await this.applySinkIdToElement(el, this.selectedOutputId);
       if (!applied) ok = false;
-    }
-    if (this.keepAliveEl) {
-      await this.applySinkIdToElement(this.keepAliveEl, this.selectedOutputId);
     }
     await this.applySinkIdToAudioContext(this.selectedOutputId);
     await this.refreshRemotePlayback(false);
@@ -720,10 +624,16 @@ export class WebRtcVoiceEngine {
         stream = await navigator.mediaDevices.getUserMedia(buildConstraints(deviceId));
       } catch (err) {
         if (deviceId && allowFallback) {
-          // Previously saved headset mic is unavailable — fall back cleanly to default
           this.selectedInputId = "";
           saveDevicePrefs("", this.selectedOutputId);
-          stream = await navigator.mediaDevices.getUserMedia(buildConstraints(""));
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(buildConstraints(""));
+          } catch (_) {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          }
+        } else if (allowFallback) {
+          // Fallback to bare constraints when browser rejects echoCancellation/AEC combos
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         } else {
           throw err;
         }
@@ -771,6 +681,7 @@ export class WebRtcVoiceEngine {
       this.notifyDevicesChanged();
       return this.hasMicPermission;
     } catch (err) {
+      this.lastError = `mic: ${err?.name || err?.message || "denied"}`;
       console.warn("Microphone access denied/unavailable:", err);
       if (!this.localAudioTrack || this.localAudioTrack.readyState === "ended") {
         this.hasMicPermission = false;
@@ -1143,7 +1054,8 @@ export class WebRtcVoiceEngine {
         .then(() => {
           if (this.onAutoplayBlocked) this.onAutoplayBlocked(false);
         })
-        .catch(() => {
+        .catch((err) => {
+          this.lastError = `play: ${err?.name || "blocked"}`;
           if (this.onAutoplayBlocked) this.onAutoplayBlocked(true);
         });
     }
@@ -1164,8 +1076,10 @@ export class WebRtcVoiceEngine {
       });
       if (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer") return;
       await pc.setLocalDescription(offer);
+      this.signalsSent++;
       this.onSendSignal(remoteUid, "offer", { sdp: pc.localDescription?.sdp || offer.sdp });
     } catch (err) {
+      this.lastError = `offer: ${err?.name || err?.message || "err"}`;
       console.warn("createOffer failed:", remoteUid, err);
     } finally {
       meta.makingOffer = false;
@@ -1179,8 +1093,10 @@ export class WebRtcVoiceEngine {
         offerToReceiveVideo: false,
       });
       await pc.setLocalDescription(answer);
+      this.signalsSent++;
       this.onSendSignal(remoteUid, "answer", { sdp: pc.localDescription?.sdp || answer.sdp });
     } catch (err) {
+      this.lastError = `answer: ${err?.name || err?.message || "err"}`;
       console.warn("createAnswer failed:", remoteUid, err);
     }
   }
@@ -1201,6 +1117,7 @@ export class WebRtcVoiceEngine {
 
   async processIncomingSignal(signal) {
     if (!this.initialized || this.isShuttingDown) return;
+    this.signalsReceived++;
     const remoteUid = signal.fromUid;
 
     if (signal.kind === "bye") {
@@ -1232,6 +1149,7 @@ export class WebRtcVoiceEngine {
         await this.flushPendingIce(remoteUid, pc);
         await this.createAndSendAnswer(remoteUid, pc);
       } catch (err) {
+        this.lastError = `rxOffer: ${err?.name || err?.message || "err"}`;
         console.warn("handle offer failed:", remoteUid, err);
       }
       return;
@@ -1246,6 +1164,7 @@ export class WebRtcVoiceEngine {
         meta.ignoreOffer = false;
         await this.flushPendingIce(remoteUid, pc);
       } catch (err) {
+        this.lastError = `rxAnswer: ${err?.name || err?.message || "err"}`;
         console.warn("handle answer failed:", remoteUid, err);
       }
       return;
@@ -1293,18 +1212,21 @@ export class WebRtcVoiceEngine {
     if (!this.initialized) return this.speakingMap;
 
     if (this.localAnalyser && !this.isMuted) {
-      this.speakingMap.set(this.myUid, this.computeSpeaking(this.localAnalyser));
+      const rms = this.computeRms(this.localAnalyser);
+      this.localRms = rms;
+      this.speakingMap.set(this.myUid, rms > 0.025);
     } else {
+      this.localRms = 0;
       this.speakingMap.set(this.myUid, false);
     }
 
     for (const [remoteUid, node] of this.remoteAnalysers.entries()) {
-      this.speakingMap.set(remoteUid, this.computeSpeaking(node));
+      this.speakingMap.set(remoteUid, this.computeRms(node) > 0.025);
     }
     return this.speakingMap;
   }
 
-  computeSpeaking(node) {
+  computeRms(node) {
     try {
       node.analyser.getByteTimeDomainData(node.data);
       let sum = 0;
@@ -1312,11 +1234,31 @@ export class WebRtcVoiceEngine {
         const v = (node.data[i] - 128) / 128;
         sum += v * v;
       }
-      const rms = Math.sqrt(sum / node.data.length);
-      return rms > 0.035;
+      return Math.sqrt(sum / node.data.length);
     } catch (_) {
-      return false;
+      return 0;
     }
+  }
+
+  getCompactDebugText() {
+    const micState = !this.hasMicPermission
+      ? "нет"
+      : !this.localAudioTrack
+        ? "null"
+        : `${this.localAudioTrack.readyState}${this.localAudioTrack.muted ? "/sysMuted" : ""}${this.isMuted ? "/off" : "/on"}`;
+    const ctxState = this.audioCtx?.state || "none";
+    const peerStates = [];
+    for (const [uid, pc] of this.peerConnections.entries()) {
+      const el = this.remoteAudioElements.get(uid);
+      const trackInfo = this.remoteStreams.get(uid)?.getAudioTracks?.()[0]?.readyState || "noTrk";
+      peerStates.push(
+        `ice:${pc.iceConnectionState} sig:${pc.signalingState} rx:${trackInfo} el:${el ? (el.paused ? "paused" : "play") : "none"}`
+      );
+    }
+    const base = `v11 · mic:${micState} · ctx:${ctxState} · sig:${this.signalsSent}/${this.signalsReceived}`;
+    const peerPart = peerStates.length ? ` · ${peerStates.join(" | ")}` : " · peers:0";
+    const errPart = this.lastError ? ` · err:${this.lastError}` : "";
+    return `${base}${peerPart}${errPart}`;
   }
 
   closePeer(remoteUid) {

@@ -1077,7 +1077,19 @@ function startHeartbeatAndSpeakingLoops(roomCode) {
       const av = card.querySelector(".avatar");
       if (av) av.classList.toggle("speaking", speaking);
     });
-  }, 280);
+    const audioModal = $("modal-audio-settings");
+    if (audioModal && !audioModal.classList.contains("hidden")) {
+      const fill = $("mic-meter-fill");
+      if (fill) {
+        const pct = Math.min(100, Math.round((state.voiceEngine.localRms || 0) * 600));
+        fill.style.width = `${pct}%`;
+      }
+      const dbg = $("audio-debug-line");
+      if (dbg && state.voiceEngine.getCompactDebugText) {
+        dbg.textContent = state.voiceEngine.getCompactDebugText();
+      }
+    }
+  }, 220);
 }
 
 function sendSignal(roomCode, toUid, kind, extra = {}) {
@@ -1095,7 +1107,11 @@ function sendSignal(roomCode, toUid, kind, extra = {}) {
   if (typeof extra.sdpMLineIndex === "number" && extra.sdpMLineIndex >= 0 && extra.sdpMLineIndex <= 32) {
     payload.sdpMLineIndex = Math.trunc(extra.sdpMLineIndex);
   }
-  setDoc(doc(collection(state.db, "rooms", roomCode, "signals")), payload).catch(() => {});
+  setDoc(doc(collection(state.db, "rooms", roomCode, "signals")), payload).catch((err) => {
+    if (state.voiceEngine) {
+      state.voiceEngine.lastError = `tx:${kind}:${err?.code || err?.message || "err"}`;
+    }
+  });
 }
 
 function sendSystemMessage(roomCode, uid, senderName, text) {
@@ -1915,6 +1931,10 @@ function wireEvents() {
     state.voiceEngine?.unlockAudio();
     updateAudioHealthUI();
     renderAudioDevicesUI();
+    const dbg = $("audio-debug-line");
+    if (dbg && state.voiceEngine?.getCompactDebugText) {
+      dbg.textContent = state.voiceEngine.getCompactDebugText();
+    }
     $("modal-audio-settings").classList.remove("hidden");
     refreshAudioDevices();
   });

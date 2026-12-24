@@ -2091,6 +2091,40 @@ input.input-code {
   margin: 2px 0 0;
 }
 
+.audio-mic-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mic-meter-track {
+  flex: 1 1 auto;
+  max-width: 140px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.mic-meter-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--mint);
+  transition: width 0.12s linear;
+}
+
+.audio-debug-line {
+  font-size: 0.66rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+  opacity: 0.78;
+  text-align: center;
+  margin: 0;
+  word-break: break-word;
+}
+
 .device-list {
   display: flex;
   flex-direction: column;
