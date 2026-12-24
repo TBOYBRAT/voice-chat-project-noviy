@@ -7,10 +7,10 @@
   --border: #1F2B38;
   --border-bright: #2F3E4E;
 
-  --primary: #5288C1;
-  --primary-hover: #5E97D3;
-  --accent: #6AB2F2;
-  --accent-bg: rgba(82, 136, 193, 0.16);
+  --primary: #3693DF;
+  --primary-hover: #429FE8;
+  --accent: #4DA6EE;
+  --accent-bg: rgba(54, 147, 223, 0.16);
 
   --bubble-out: #2B5278;
   --bubble-in: #182533;
@@ -444,11 +444,11 @@ input::placeholder { color: var(--text-dim); }
 .banner-warn { background: var(--amber-bg); color: #f3dfb0; border: 1px solid rgba(217, 164, 65, 0.35); }
 .banner-mint { background: var(--mint-bg); color: #c7f0e4; border: 1px solid rgba(67, 184, 156, 0.35); }
 
-/* Telegram Home Shell */
+/* Telegram Hub Home Shell */
 .screen-tg {
   display: flex;
   justify-content: center;
-  background: var(--bg);
+  background: #0A1018;
 }
 
 .tg-app-shell {
@@ -458,9 +458,14 @@ input::placeholder { color: var(--text-dim); }
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  background: var(--bg);
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
+}
+
+.tg-hub-shell {
+  height: 100dvh;
+  overflow: hidden;
 }
 
 @media (max-width: 602px) {
@@ -477,43 +482,68 @@ input::placeholder { color: var(--text-dim); }
   gap: 10px;
   padding: 8px 10px 8px 12px;
   min-height: 58px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  background: #17222F;
+  border-bottom: 1px solid #233040;
+}
+
+.tg-hub-header {
+  flex-shrink: 0;
+  background: linear-gradient(180deg, #172433 0%, #162230 100%);
+  border-bottom: 1px solid #233142;
+  display: flex;
+  flex-direction: column;
+}
+
+.tg-hub-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 10px 8px 16px;
+}
+
+.avatar-hub-me {
+  width: 44px;
+  height: 44px;
+  font-size: 1.05rem;
 }
 
 .tg-me-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
   flex: 1 1 auto;
   border: none;
   background: transparent;
-  padding: 4px 6px 4px 2px;
+  padding: 2px 6px 2px 0;
   border-radius: 12px;
   color: var(--text);
   text-align: left;
   cursor: pointer;
   transition: background 0.14s ease;
 }
-.tg-me-btn:hover { background: var(--panel-high); }
+.tg-me-btn:hover { background: rgba(255, 255, 255, 0.05); }
 
 .tg-me-copy {
   display: flex;
   flex-direction: column;
+  gap: 1px;
   min-width: 0;
 }
 
 .tg-me-name {
   font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 0.96rem;
-  color: var(--text);
+  font-weight: 800;
+  font-size: 1.02rem;
+  letter-spacing: 0.01em;
+  color: #FFFFFF;
   line-height: 1.2;
 }
 
 .tg-me-tag {
-  font-size: 0.72rem;
+  font-size: 0.84rem;
+  font-weight: 600;
   color: var(--accent);
   line-height: 1.2;
 }
@@ -525,10 +555,119 @@ input::placeholder { color: var(--text-dim); }
   flex-shrink: 0;
 }
 
+.tg-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 16px 8px;
+  padding: 0 6px 0 12px;
+  height: 40px;
+  border-radius: 11px;
+  background: #213040;
+  border: 1px solid rgba(77, 166, 238, 0.08);
+}
+
+.tg-search-bar:focus-within {
+  border-color: rgba(77, 166, 238, 0.45);
+}
+
+.tg-search-icon {
+  color: #7D91A6;
+  flex-shrink: 0;
+}
+
+.tg-search-bar input[type="search"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #F2F6FA;
+  font-size: 0.9rem;
+}
+
+.tg-search-bar input[type="search"]::placeholder {
+  color: #7C8FA4;
+}
+
+.tg-search-bar input[type="search"]::-webkit-search-cancel-button {
+  filter: invert(0.6);
+}
+
+.tg-search-send {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.14s ease, transform 0.1s ease;
+}
+.tg-search-send:hover { background: rgba(77, 166, 238, 0.14); }
+.tg-search-send:active { transform: scale(0.92); }
+
+/* 3-Tab Hub Underline Nav */
+.tg-hub-tabs {
+  display: flex;
+  align-items: stretch;
+  padding: 0 8px;
+}
+
+.tg-hub-tab {
+  flex: 1 1 0;
+  min-height: 44px;
+  border: none;
+  background: transparent;
+  color: #8294A7;
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  font-weight: 600;
+  position: relative;
+  cursor: pointer;
+  transition: color 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.tg-hub-tab:hover { color: #C8D6E4; }
+.tg-hub-tab.active { color: var(--accent); }
+.tg-hub-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+}
+
 .tg-scroll {
   flex: 1 1 auto;
   overflow-y: auto;
   padding-bottom: 88px;
+}
+
+.tg-hub-scroll {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 100px;
+  background: radial-gradient(circle at 50% 34%, rgba(34, 72, 108, 0.22), transparent 56%), var(--bg);
+}
+
+.tg-hub-panel {
+  display: none;
+  flex-direction: column;
+  flex: 1 1 auto;
+}
+.tg-hub-panel.active {
+  display: flex;
 }
 
 .tg-section { display: flex; flex-direction: column; }
@@ -567,14 +706,14 @@ input::placeholder { color: var(--text-dim); }
   gap: 12px;
   padding: 10px 14px;
   min-height: 68px;
-  background: var(--panel);
+  background: rgba(23, 33, 43, 0.72);
   border-bottom: 1px solid var(--border);
   transition: background 0.12s ease;
 }
 
 .tg-row:hover { background: #1C2733; }
-.tg-row-invite { background: rgba(67, 184, 156, 0.09); }
-.tg-row-request { background: rgba(82, 136, 193, 0.08); }
+.tg-row-invite { background: rgba(67, 184, 156, 0.1); }
+.tg-row-request { background: rgba(54, 147, 223, 0.1); }
 
 .tg-row-main {
   flex: 1 1 auto;
@@ -624,50 +763,175 @@ input::placeholder { color: var(--text-dim); }
   flex-shrink: 0;
 }
 
-.tg-empty {
-  padding: 46px 28px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  text-align: center;
-}
-
-.tg-empty-icon {
-  width: 64px;
-  height: 64px;
+.tg-call-icon {
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   background: var(--accent-bg);
   color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.tg-call-icon.outgoing { background: var(--mint-bg); color: var(--mint-bright); }
+
+/* Center Glowing Empty State (matching user mockup) */
+.tg-hub-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px 28px 36px;
+  gap: 10px;
+}
+
+.tg-hub-empty-compact {
+  padding-top: 44px;
+}
+
+.tg-hub-art-wrap {
+  position: relative;
+  width: 210px;
+  height: 210px;
   display: flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 4px;
 }
 
-/* Telegram Floating Action Button */
+.tg-hub-art-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(83, 180, 240, 0.28) 0%, rgba(14, 22, 33, 0) 72%);
+  pointer-events: none;
+}
+
+.tg-hub-art {
+  position: relative;
+  width: 204px;
+  height: 204px;
+  object-fit: contain;
+  border-radius: 28px;
+  -webkit-mask-image: radial-gradient(circle, #000 58%, transparent 80%);
+  mask-image: radial-gradient(circle, #000 58%, transparent 80%);
+}
+
+.tg-hub-empty-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 800;
+  color: #FFFFFF;
+}
+
+.tg-hub-empty-sub {
+  margin: 0 0 10px;
+  max-width: 300px;
+  font-size: 0.92rem;
+  line-height: 1.44;
+  color: #8093A6;
+}
+
+.tg-cta-btn {
+  min-height: 46px;
+  padding: 0 24px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #3DA0EE 0%, #2F8AD6 100%);
+  color: #FFFFFF;
+  font-size: 0.96rem;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(47, 138, 214, 0.34);
+}
+.tg-cta-btn:hover { filter: brightness(1.06); }
+
+.tg-text-link-btn {
+  margin-top: 2px;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-body);
+  font-size: 0.94rem;
+  font-weight: 600;
+  padding: 8px 16px;
+  min-height: 40px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+.tg-text-link-btn:hover { background: var(--accent-bg); }
+
+.tg-empty-icon {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
+}
+
+/* Telegram Floating Action Button (above bottom nav) */
 .tg-fab {
-  position: fixed;
-  right: max(18px, calc(50% - 282px));
-  bottom: max(20px, env(safe-area-inset-bottom));
-  width: 56px;
-  height: 56px;
+  position: absolute;
+  right: 18px;
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  width: 58px;
+  height: 58px;
   border-radius: 50%;
   border: none;
-  background: var(--primary);
-  color: #ffffff;
+  background: linear-gradient(180deg, #3DA0EE 0%, #2F8BD6 100%);
+  color: #FFFFFF;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44);
   cursor: pointer;
   z-index: 20;
-  transition: transform 0.14s ease, background 0.14s ease;
+  transition: transform 0.14s ease, filter 0.14s ease;
   -webkit-tap-highlight-color: transparent;
 }
-.tg-fab:hover { background: var(--primary-hover); }
+.tg-fab:hover { filter: brightness(1.06); }
 .tg-fab:active { transform: scale(0.93); }
 .tg-fab:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Bottom Navigation Bar */
+.tg-bottom-nav {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  background: #17222F;
+  border-top: 1px solid #243242;
+  padding: 6px 8px max(8px, env(safe-area-inset-bottom));
+  z-index: 15;
+}
+
+.tg-bottom-item {
+  flex: 1 1 50%;
+  border: none;
+  background: transparent;
+  color: #7E91A4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 50px;
+  font-family: var(--font-body);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.tg-bottom-item.active { color: var(--accent); }
+.tg-bottom-item:active { opacity: 0.8; }
 
 /* Pills & Status Pill */
 .pill {

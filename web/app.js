@@ -57,6 +57,7 @@ const HEARTBEAT_INTERVAL_MS = 25_000;
 const HOME_PRESENCE_INTERVAL_MS = 45_000;
 const PRESENCE_RENDER_INTERVAL_MS = 30_000;
 const ROOM_TTL_HOURS = 12;
+const CALL_HISTORY_STORAGE_KEY = "voice_room_call_history_v1";
 
 const AVATAR_PALETTE = [
   "#5288C1",
@@ -332,6 +333,10 @@ const state = {
   peerHealth: { total: 0, connected: 0, reconnecting: 0 },
   audioDevices: null,
   lastRecoveryAt: 0,
+  homeTab: "friends",
+  homeSearchQuery: "",
+  callStartedAt: 0,
+  callHistory: [],
   pendingFriendUid: String(new URLSearchParams(window.location.search).get("friend") || "").trim(),
 };
 
@@ -503,7 +508,11 @@ function init() {
 }
 
 function onProfileReady() {
+  state.callHistory = loadCallHistory();
   renderHomeHeaderUI();
+  setHomeTab(state.homeTab || "friends");
+  renderCallsTab();
+  renderRoomsTab();
   startHomeSocialListeners();
   if (!state.roomCode) {
     showScreen("home");
@@ -659,7 +668,7 @@ function renderHomeHeaderUI() {
     state.profile.displayName,
     state.profile.avatarColorIndex,
     state.profile.avatarBase64,
-    "avatar-sm"
+    "avatar-hub-me"
   );
   const myTagEl = $("add-friend-my-tag");
   if (myTagEl) myTagEl.textContent = full;
@@ -858,6 +867,8 @@ function renderInvites() {
   if (!section || !list) return;
   list.replaceChildren();
   section.classList.toggle("hidden", state.invites.length === 0);
+  renderRoomsTab();
+  syncFriendsEmptyState();
 
   for (const inv of state.invites) {
     const row = document.createElement("div");
@@ -927,6 +938,7 @@ function renderFriendRequests() {
   if (!section || !list) return;
   list.replaceChildren();
   section.classList.toggle("hidden", state.friendRequests.length === 0);
+  syncFriendsEmptyState();
 
   for (const req of state.friendRequests) {
     const row = document.createElement("div");
@@ -998,22 +1010,146 @@ function renderFriendRequests() {
   }
 }
 
+function loadCallHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CALL_HISTORY_STORAGE_KEY) || "[]");
+    return Array.isArray(raw) ? raw.slice(0, 30) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function recordCallHistoryEntry({ direction, label, durationSec = 0 }) {
+  const entry = {
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    direction: direction === "joined" ? "joined" : "started",
+    label: String(label || "Голосовой чат").slice(0, 60),
+    durationSec: Math.max(0, Math.round(Number(durationSec) || 0)),
+    endedAt: Date.now(),
+  };
+  state.callHistory = [entry, ...loadCallHistory()].slice(0, 30);
+  try {
+    localStorage.setItem(CALL_HISTORY_STORAGE_KEY, JSON.stringify(state.callHistory));
+  } catch (_) {
+    // ignore storage quota errors
+  }
+  renderCallsTab();
+}
+
+function formatCallDuration(sec) {
+  const total = Math.max(0, Math.round(sec || 0));
+  if (total < 60) return `${total} сек`;
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  return rem ? `${mins} мин ${rem} сек` : `${mins} мин`;
+}
+
+function formatShortDate(ms) {
+  try {
+    return new Date(ms).toLocaleString("ru-RU", {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch (_) {
+    return "";
+  }
+}
+
+function setHomeTab(tab) {
+  const next = tab === "rooms" || tab === "calls" ? tab : "friends";
+  state.homeTab = next;
+
+  const tabMap = {
+    friends: ["home-tab-friends", "home-panel-friends"],
+    rooms: ["home-tab-rooms", "home-panel-rooms"],
+    calls: ["home-tab-calls", "home-panel-calls"],
+  };
+  Object.entries(tabMap).forEach(([key, [btnId, panelId]]) => {
+    const active = key === next;
+    const btn = $(btnId);
+    const panel = $(panelId);
+    if (btn) {
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+    if (panel) {
+      panel.classList.toggle("active", active);
+      panel.classList.toggle("hidden", !active);
+    }
+  });
+
+  const navSocial = $("nav-btn-social");
+  const navRooms = $("nav-btn-rooms");
+  const inRooms = next === "rooms";
+  if (navSocial) {
+    navSocial.classList.toggle("active", !inRooms);
+    if (!inRooms) navSocial.setAttribute("aria-current", "page");
+    else navSocial.removeAttribute("aria-current");
+  }
+  if (navRooms) {
+    navRooms.classList.toggle("active", inRooms);
+    if (inRooms) navRooms.setAttribute("aria-current", "page");
+    else navRooms.removeAttribute("aria-current");
+  }
+}
+
+function syncFriendsEmptyState() {
+  const emptyEl = $("friends-empty");
+  const headEl = $("friends-section-head");
+  if (!emptyEl) return;
+  const hasQuery = Boolean(state.homeSearchQuery.trim());
+  const hasAny = state.friends.length > 0 || state.friendRequests.length > 0 || state.invites.length > 0;
+  emptyEl.classList.toggle("hidden", hasAny || hasQuery);
+  if (headEl) headEl.classList.toggle("hidden", state.friends.length === 0);
+}
+
+function makeCallDirectionSvg() {
+  const { svgNS, svg } = makeSvgIcon(19, 19, 2);
+  const path = document.createElementNS(svgNS, "path");
+  path.setAttribute(
+    "d",
+    "M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"
+  );
+  svg.appendChild(path);
+  return svg;
+}
+
 function renderFriends() {
   const list = $("friends-list");
   const countEl = $("friends-count");
-  const emptyEl = $("friends-empty");
-  if (!list || !countEl || !emptyEl) return;
+  if (!list || !countEl) return;
 
   list.replaceChildren();
-  const enriched = state.friends.map(getFriendPresence).sort((a, b) => {
+  const q = state.homeSearchQuery.trim().toLowerCase();
+  const allEnriched = state.friends.map(getFriendPresence).sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
     return a.displayName.localeCompare(b.displayName, "ru");
   });
+  const filtered = q
+    ? allEnriched.filter((f) => {
+        const handle = `${f.displayName}#${f.tag || ""}`.toLowerCase();
+        return f.displayName.toLowerCase().includes(q) || handle.includes(q);
+      })
+    : allEnriched;
 
-  countEl.textContent = String(enriched.length);
-  emptyEl.classList.toggle("hidden", enriched.length > 0);
+  countEl.textContent = String(allEnriched.length);
+  syncFriendsEmptyState();
+  renderRoomsTab();
 
-  for (const f of enriched) {
+  if (q && filtered.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint-text center-text";
+    empty.style.padding = "28px 18px";
+    empty.textContent = q.includes("#")
+      ? "Нажмите на самолётик в поиске, чтобы найти пользователя по точному Ник#тег."
+      : "Среди друзей совпадений не найдено.";
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const f of filtered) {
     const row = document.createElement("div");
     row.className = "tg-row";
 
@@ -1053,7 +1189,7 @@ function renderFriends() {
       joinBtn.type = "button";
       joinBtn.className = "btn btn-mint btn-sm";
       joinBtn.textContent = "Войти";
-      joinBtn.addEventListener("click", () => joinRoomByCode(f.activeRoomCode));
+      joinBtn.addEventListener("click", () => joinRoomByCode(f.activeRoomCode, f.displayName));
       actions.appendChild(joinBtn);
     }
 
@@ -1074,6 +1210,162 @@ function renderFriends() {
     row.appendChild(main);
     row.appendChild(actions);
     list.appendChild(row);
+  }
+}
+
+function renderRoomsTab() {
+  const list = $("rooms-list");
+  const empty = $("rooms-empty");
+  const label = $("home-tab-rooms-label");
+  if (!list || !empty || !label) return;
+
+  list.replaceChildren();
+  const q = state.homeSearchQuery.trim().toLowerCase();
+
+  // Deduplicate active rooms by roomCode (invites + friends in room)
+  const roomMap = new Map();
+  for (const inv of state.invites) {
+    if (!isValidRoomCode(inv.roomCode)) continue;
+    roomMap.set(inv.roomCode, {
+      roomCode: inv.roomCode,
+      hostName: inv.fromName || "Друг",
+      avatarColorIndex: Number(inv.fromColorIndex) || 0,
+      avatarBase64: inv.fromAvatarBase64 || "",
+      invited: true,
+      inviteId: inv.id,
+      names: [inv.fromName || "Друг"],
+    });
+  }
+  for (const fr of state.friends.map(getFriendPresence)) {
+    if (!fr.inRoom || !isValidRoomCode(fr.activeRoomCode)) continue;
+    const existing = roomMap.get(fr.activeRoomCode);
+    if (existing) {
+      if (!existing.names.includes(fr.displayName)) existing.names.push(fr.displayName);
+    } else {
+      roomMap.set(fr.activeRoomCode, {
+        roomCode: fr.activeRoomCode,
+        hostName: fr.displayName,
+        avatarColorIndex: fr.avatarColorIndex,
+        avatarBase64: fr.avatarBase64,
+        invited: false,
+        inviteId: "",
+        names: [fr.displayName],
+      });
+    }
+  }
+
+  const allRooms = [...roomMap.values()];
+  label.textContent = allRooms.length > 0 ? `Комнаты (${allRooms.length})` : "Комнаты";
+
+  const visible = q
+    ? allRooms.filter((r) => r.names.some((n) => n.toLowerCase().includes(q)))
+    : allRooms;
+
+  empty.classList.toggle("hidden", visible.length > 0);
+  if (visible.length === 0) return;
+
+  for (const rm of visible) {
+    const row = document.createElement("div");
+    row.className = `tg-row${rm.invited ? " tg-row-invite" : ""}`;
+
+    const avWrap = document.createElement("div");
+    avWrap.className = "avatar-wrap";
+    avWrap.appendChild(buildAvatarElement(rm.hostName, rm.avatarColorIndex, rm.avatarBase64, "avatar-md"));
+    const dot = document.createElement("span");
+    dot.className = "presence-dot in-room";
+    avWrap.appendChild(dot);
+
+    const main = document.createElement("div");
+    main.className = "tg-row-main";
+    const title = document.createElement("span");
+    title.className = "tg-row-name";
+    title.textContent = rm.names.length > 1 ? `Чат: ${rm.names.join(", ")}` : rm.hostName;
+    const sub = document.createElement("span");
+    sub.className = "tg-row-sub in-room";
+    sub.textContent = rm.invited ? "Приглашение в голосовой чат" : "Активный голосовой чат";
+    main.appendChild(title);
+    main.appendChild(sub);
+
+    const actions = document.createElement("div");
+    actions.className = "tg-row-actions";
+    const joinBtn = document.createElement("button");
+    joinBtn.type = "button";
+    joinBtn.className = "btn btn-mint btn-sm";
+    joinBtn.textContent = "Войти";
+    joinBtn.addEventListener("click", async () => {
+      if (rm.inviteId) deleteRoomInvite(state.db, state.user.uid, rm.inviteId);
+      await joinRoomByCode(rm.roomCode, rm.hostName);
+    });
+    actions.appendChild(joinBtn);
+
+    row.appendChild(avWrap);
+    row.appendChild(main);
+    row.appendChild(actions);
+    list.appendChild(row);
+  }
+}
+
+function renderCallsTab() {
+  const list = $("calls-list");
+  const empty = $("calls-empty");
+  if (!list || !empty) return;
+
+  list.replaceChildren();
+  const entries = state.callHistory || [];
+  empty.classList.toggle("hidden", entries.length > 0);
+  if (entries.length === 0) return;
+
+  for (const item of entries) {
+    const row = document.createElement("div");
+    row.className = "tg-row";
+
+    const icon = document.createElement("div");
+    icon.className = `tg-call-icon${item.direction === "started" ? " outgoing" : ""}`;
+    icon.appendChild(makeCallDirectionSvg());
+
+    const main = document.createElement("div");
+    main.className = "tg-row-main";
+    const title = document.createElement("span");
+    title.className = "tg-row-name";
+    title.textContent = item.label || "Голосовой чат";
+    const sub = document.createElement("span");
+    sub.className = "tg-row-sub";
+    const dirLabel = item.direction === "started" ? "Исходящий" : "Вход в комнату";
+    const dur = item.durationSec > 0 ? ` · ${formatCallDuration(item.durationSec)}` : "";
+    const when = item.endedAt ? ` · ${formatShortDate(item.endedAt)}` : "";
+    sub.textContent = `${dirLabel}${dur}${when}`;
+    main.appendChild(title);
+    main.appendChild(sub);
+
+    row.appendChild(icon);
+    row.appendChild(main);
+    list.appendChild(row);
+  }
+}
+
+async function handleHomeSearchSubmit(event) {
+  event.preventDefault();
+  const raw = $("input-home-search").value.trim();
+  state.homeSearchQuery = raw;
+  if (!raw) {
+    renderFriends();
+    return;
+  }
+  if (raw.includes("#")) {
+    openAddFriendModal();
+    $("input-friend-tag").value = raw;
+    await handleFriendSearch({ preventDefault() {} });
+    return;
+  }
+  renderFriends();
+  // If user is on friends tab with no friend matches but rooms match, switch to rooms tab
+  const q = raw.toLowerCase();
+  const anyFriendMatch = state.friends.some((f) => (f.displayName || "").toLowerCase().includes(q));
+  const anyRoomMatch =
+    state.invites.some((inv) => (inv.fromName || "").toLowerCase().includes(q)) ||
+    state.friends.map(getFriendPresence).some((fr) => fr.inRoom && fr.displayName.toLowerCase().includes(q));
+  if (!anyFriendMatch && anyRoomMatch) {
+    setHomeTab("rooms");
   }
 }
 
@@ -1395,6 +1687,8 @@ async function createRoom() {
     await batch.commit();
 
     sendSystemMessage(roomCode, uid, nickname, "Голосовой чат создан. Нажмите «Пригласить», чтобы позвать друзей.");
+    state.callStartedAt = Date.now();
+    state.currentCallMeta = { direction: "started", label: "Голосовой чат" };
     enterRoomScreen(roomCode, engine);
   } catch (err) {
     engine.shutdown();
@@ -1404,7 +1698,7 @@ async function createRoom() {
   }
 }
 
-async function joinRoomByCode(rawRoomCode) {
+async function joinRoomByCode(rawRoomCode, friendLabel = "") {
   if (state.isBusy || !state.user || !state.profile) return;
   const roomCode = String(rawRoomCode || "").trim().toUpperCase();
   if (!isValidRoomCode(roomCode)) {
@@ -1510,6 +1804,11 @@ async function joinRoomByCode(rawRoomCode) {
     });
 
     sendSystemMessage(roomCode, uid, nickname, `${nickname} присоединился к чату.`);
+    state.callStartedAt = Date.now();
+    state.currentCallMeta = {
+      direction: "joined",
+      label: friendLabel ? `Звонок: ${friendLabel}` : "Голосовой чат",
+    };
     enterRoomScreen(roomCode, engine);
   } catch (err) {
     engine.shutdown();
@@ -2505,6 +2804,10 @@ function setActiveTab(tab) {
 function setBusy(busy) {
   state.isBusy = busy;
   $("btn-create-room").disabled = busy;
+  const emptyCreate = $("btn-empty-create-room");
+  if (emptyCreate) emptyCreate.disabled = busy;
+  const roomsCreate = $("btn-rooms-create");
+  if (roomsCreate) roomsCreate.disabled = busy;
 }
 
 function showClosedModal(reason) {
@@ -2558,6 +2861,17 @@ async function leaveRoomCleanly() {
   const uid = state.user?.uid;
   const peerUids = state.participants.map((p) => p.userId).filter((u) => u && u !== uid);
   const displayName = state.profile?.displayName || "Участник";
+
+  const durationSec = state.callStartedAt ? Math.round((Date.now() - state.callStartedAt) / 1000) : 0;
+  if (state.callStartedAt) {
+    recordCallHistoryEntry({
+      direction: state.currentCallMeta?.direction || "started",
+      label: state.currentCallMeta?.label || "Голосовой чат",
+      durationSec,
+    });
+    state.callStartedAt = 0;
+    state.currentCallMeta = null;
+  }
 
   cleanupRoomLocalOnly();
   $("modal-leave").classList.add("hidden");
@@ -2659,7 +2973,7 @@ function wireEvents() {
   });
   $("onboarding-form").addEventListener("submit", handleOnboardingSubmit);
 
-  // Home Topbar & FAB
+  // Home Topbar, Search, Tabs, Bottom Nav & FAB
   $("btn-open-profile").addEventListener("click", openEditProfileModal);
   $("btn-copy-my-tag").addEventListener("click", () => {
     const tag = formatFullHandle(state.profile);
@@ -2667,7 +2981,24 @@ function wireEvents() {
   });
   $("btn-open-add-friend").addEventListener("click", openAddFriendModal);
   $("btn-empty-add-friend").addEventListener("click", openAddFriendModal);
+  $("btn-empty-create-room").addEventListener("click", createRoom);
+  $("btn-rooms-create").addEventListener("click", createRoom);
   $("btn-create-room").addEventListener("click", createRoom);
+  $("home-search-form").addEventListener("submit", handleHomeSearchSubmit);
+  $("input-home-search").addEventListener("input", (e) => {
+    state.homeSearchQuery = String(e.target.value || "");
+    renderFriends();
+  });
+  $("home-tab-friends").addEventListener("click", () => setHomeTab("friends"));
+  $("home-tab-rooms").addEventListener("click", () => setHomeTab("rooms"));
+  $("home-tab-calls").addEventListener("click", () => {
+    renderCallsTab();
+    setHomeTab("calls");
+  });
+  $("nav-btn-social").addEventListener("click", () => {
+    setHomeTab(state.homeTab === "calls" ? "calls" : "friends");
+  });
+  $("nav-btn-rooms").addEventListener("click", () => setHomeTab("rooms"));
 
   // Add Friend Modal
   $("btn-close-add-friend").addEventListener("click", () => $("modal-add-friend").classList.add("hidden"));
