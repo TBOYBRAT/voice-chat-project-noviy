@@ -912,6 +912,27 @@ export class WebRtcVoiceEngine {
     }
   }
 
+  applyAudioSenderQuality(sender) {
+    if (!sender || typeof sender.getParameters !== "function" || typeof sender.setParameters !== "function") {
+      return;
+    }
+    try {
+      const params = sender.getParameters();
+      if (!params) return;
+      if (!Array.isArray(params.encodings) || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      // Higher Opus ceiling for voice effects prevents low-bitrate/blocky artifacts (still VBR, silent stays ~0.5 kbps)
+      const targetBitrate = this.voiceEffect !== "normal" ? 64000 : 48000;
+      if (params.encodings[0].maxBitrate !== targetBitrate) {
+        params.encodings[0].maxBitrate = targetBitrate;
+        sender.setParameters(params).catch(() => {});
+      }
+    } catch (_) {
+      // ignore unsupported browsers
+    }
+  }
+
   syncOutgoingTrackToPeers(allowRenegotiate = false) {
     const track = this.outgoingAudioTrack || this.localAudioTrack;
     const stream = this.outgoingStream || this.localStream;
@@ -921,6 +942,7 @@ export class WebRtcVoiceEngine {
       const sender = pc.getSenders().find((s) => s.track && s.track.kind === "audio");
       if (sender) {
         sender.replaceTrack(track).catch(() => {});
+        this.applyAudioSenderQuality(sender);
       } else {
         const transceiver = pc.getTransceivers().find((t) => t.receiver?.track?.kind === "audio");
         if (transceiver) {
@@ -928,11 +950,13 @@ export class WebRtcVoiceEngine {
             transceiver.direction = "sendrecv";
           }
           transceiver.sender.replaceTrack(track).catch(() => {});
+          this.applyAudioSenderQuality(transceiver.sender);
           if (allowRenegotiate && pc.signalingState === "stable") {
             this.createAndSendOffer(remoteUid, pc);
           }
         } else if (allowRenegotiate) {
-          pc.addTrack(track, stream);
+          const addedSender = pc.addTrack(track, stream);
+          this.applyAudioSenderQuality(addedSender);
           if (pc.signalingState === "stable") {
             this.createAndSendOffer(remoteUid, pc);
           }
@@ -1447,7 +1471,8 @@ export class WebRtcVoiceEngine {
     const sendTrack = this.outgoingAudioTrack || this.localAudioTrack;
     const sendStream = this.outgoingStream || this.localStream;
     if (sendTrack && sendStream) {
-      pc.addTrack(sendTrack, sendStream);
+      const addedSender = pc.addTrack(sendTrack, sendStream);
+      this.applyAudioSenderQuality(addedSender);
     } else {
       pc.addTransceiver("audio", { direction: "recvonly" });
     }
@@ -1967,7 +1992,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v38 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v39 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

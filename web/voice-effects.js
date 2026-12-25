@@ -48,6 +48,26 @@ function createDistortionCurve(amount = 18) {
   return curve;
 }
 
+// Bit-exact linear up to ±0.72 with zero makeup gain and zero pumping; smoothly rounds only extreme peaks.
+function createTransparentLimiterCurve() {
+  const samples = 2048;
+  const curve = new Float32Array(samples);
+  const threshold = 0.72;
+  const ceiling = 0.94;
+  for (let i = 0; i < samples; i++) {
+    const x = (i * 2) / samples - 1;
+    const ax = Math.abs(x);
+    if (ax <= threshold) {
+      curve[i] = x;
+    } else {
+      const excess = (ax - threshold) / (1 - threshold);
+      const soft = threshold + (ceiling - threshold) * Math.tanh(excess * 1.4);
+      curve[i] = Math.sign(x) * Math.min(ceiling, soft);
+    }
+  }
+  return curve;
+}
+
 /**
  * Dual-delay-line constant-power granular pitch shifter.
  * Returns { input, output, start(t), stop() } using pure Web Audio nodes.
@@ -183,13 +203,10 @@ export class VoiceEffectsProcessor {
     const monitorGain = ctx.createGain();
     monitorGain.gain.value = this.monitorEnabled && !this.isMuted ? 0.65 : 0;
 
-    // Safety limiter so effects never clip or jump wildly in loudness
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -10;
-    limiter.knee.value = 10;
-    limiter.ratio.value = 10;
-    limiter.attack.value = 0.004;
-    limiter.release.value = 0.08;
+    // Transparent peak-only safety limiter (NO DynamicsCompressorNode auto makeup gain / pumping!)
+    const limiter = ctx.createWaveShaper();
+    limiter.curve = createTransparentLimiterCurve();
+    limiter.oversample = "none";
 
     this.sourceNode = source;
     this.destinationNode = destination;
@@ -209,28 +226,28 @@ export class VoiceEffectsProcessor {
 
     switch (this.currentEffect) {
       case "deep": {
-        const shifter = createPitchShifter(ctx, 0.82, 0.062);
+        const shifter = createPitchShifter(ctx, 0.8, 0.056);
         const hp = ctx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = 85;
+        hp.frequency.value = 80;
 
         const lowShelf = ctx.createBiquadFilter();
         lowShelf.type = "lowshelf";
-        lowShelf.frequency.value = 190;
-        lowShelf.gain.value = 3.5;
+        lowShelf.frequency.value = 185;
+        lowShelf.gain.value = 2.5;
 
         const presence = ctx.createBiquadFilter();
         presence.type = "peaking";
-        presence.frequency.value = 2200;
-        presence.Q.value = 1.0;
-        presence.gain.value = 4;
+        presence.frequency.value = 2400;
+        presence.Q.value = 0.9;
+        presence.gain.value = 3.0;
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 5200;
+        lp.frequency.value = 5600;
 
         const boost = ctx.createGain();
-        boost.gain.value = 1.05;
+        boost.gain.value = 0.85;
 
         source.connect(hp);
         hp.connect(shifter.input);
@@ -320,27 +337,27 @@ export class VoiceEffectsProcessor {
       case "radio": {
         const hp = ctx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = 460;
-        hp.Q.value = 0.8;
+        hp.frequency.value = 500;
+        hp.Q.value = 0.75;
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 2750;
-        lp.Q.value = 0.85;
+        lp.frequency.value = 2600;
+        lp.Q.value = 0.8;
 
         const mid = ctx.createBiquadFilter();
         mid.type = "peaking";
-        mid.frequency.value = 1450;
-        mid.Q.value = 1.2;
-        mid.gain.value = 3.5;
+        mid.frequency.value = 1400;
+        mid.Q.value = 1.0;
+        mid.gain.value = 2.0;
 
         const shaper = ctx.createWaveShaper();
-        shaper.curve = createDistortionCurve(5);
+        shaper.curve = createDistortionCurve(1.6);
         shaper.oversample = "2x";
 
-        // Compensate for WaveShaper small-signal gain so radio matches normal speech loudness
+        // Match normal speech loudness with clean headroom and no harsh fuzz
         const levelTrim = ctx.createGain();
-        levelTrim.gain.value = 0.34;
+        levelTrim.gain.value = 0.42;
 
         source.connect(hp);
         hp.connect(lp);
