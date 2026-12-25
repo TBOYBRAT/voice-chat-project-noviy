@@ -104,7 +104,16 @@ export class WebRtcVoiceEngine {
     this.signalsSent = 0;
     this.signalsReceived = 0;
     this.lastError = "";
-    this.lastRouteInfo = { total: 0, relayPeers: 0, directPeers: 0, pendingPeers: 0, mode: "idle", pairTag: "" };
+    this.lastRouteInfo = {
+      total: 0,
+      relayPeers: 0,
+      directPeers: 0,
+      pendingPeers: 0,
+      mode: "idle",
+      pairTag: "",
+      tx: 0,
+      rx: 0,
+    };
 
     this.watchdogTimer = null;
     this.deviceChangeTimer = null;
@@ -284,6 +293,8 @@ export class WebRtcVoiceEngine {
           // ignore
         }
       }
+      el.muted = false;
+      el.muted = false;
       el.volume = this.getParticipantVolume(remoteUid);
       if (this.selectedOutputId) {
         this.applySinkIdToElement(el, this.selectedOutputId);
@@ -388,15 +399,21 @@ export class WebRtcVoiceEngine {
         const hasRemoteSdp = Boolean(pc.remoteDescription);
         const sdpAnchor = meta.remoteDescAt ? Math.max(meta.checkingSince, meta.remoteDescAt) : meta.checkingSince;
         const sdpCheckingMs = hasRemoteSdp ? now - sdpAnchor : 0;
-        const fallbackThreshold = meta.polite ? 14000 : 7500;
-        if (
-          !this.hideIp &&
-          this.isTurnConfigured &&
-          !meta.useTurn &&
-          hasRemoteSdp &&
-          sdpCheckingMs >= fallbackThreshold &&
-          now - meta.lastRestartAt >= 6000
-        ) {
+        const remoteHasRelay = Boolean(meta.remoteIce?.relay > 0 || meta.remoteRelayAt > 0);
+        let canTriggerFallback = false;
+        if (!this.hideIp && this.isTurnConfigured && !meta.useTurn && hasRemoteSdp) {
+          if (!meta.polite) {
+            canTriggerFallback = sdpCheckingMs >= 6500;
+          } else if (!remoteHasRelay) {
+            canTriggerFallback = sdpCheckingMs >= 13000;
+          } else {
+            // Remote already offered relay candidates: let srv(h-r)/srv(s-r) connect
+            // without a premature double TURN restart on the polite side.
+            const relayWaitBase = meta.remoteRelayAt || sdpAnchor;
+            canTriggerFallback = now - relayWaitBase >= 20000;
+          }
+        }
+        if (canTriggerFallback && now - meta.lastRestartAt >= 6000) {
           healthChanged = true;
           const fb = this.enableTurnFallbackForPeer(remoteUid);
           this.restartPeerConnection(remoteUid, {
@@ -444,7 +461,7 @@ export class WebRtcVoiceEngine {
         if (now - meta.lastRestartAt >= 8000) {
           let needsRecreate = false;
           let enabled = false;
-          if (!this.hideIp && this.isTurnConfigured && !meta.useTurn && !meta.polite) {
+          if (this.shouldEnableTurnOnFailure(meta, now)) {
             const fb = this.enableTurnFallbackForPeer(remoteUid);
             needsRecreate = fb.needsRecreate;
             enabled = fb.enabled;
@@ -954,6 +971,20 @@ export class WebRtcVoiceEngine {
   }
 
   setupRemoteAnalyser(remoteUid, stream) {
+    // On modern browsers, getSynchronizationSources() reads real decoded RTP voice energy directly.
+    // Avoid attaching a MediaStreamAudioSourceNode to remote WebRTC streams when unnecessary so
+    // the <audio> element retains exclusive ownership of incoming playback on Android/Samsung Chrome.
+    const hasSyncSources =
+      typeof RTCRtpReceiver !== "undefined" &&
+      typeof RTCRtpReceiver.prototype?.getSynchronizationSources === "function";
+    if (hasSyncSources) {
+      const old = this.remoteAnalysers.get(remoteUid);
+      if (old?.source) {
+        try { old.source.disconnect(); } catch (_) {}
+      }
+      this.remoteAnalysers.delete(remoteUid);
+      return;
+    }
     try {
       if (!this.audioCtx || this.audioCtx.state === "closed") return;
       const old = this.remoteAnalysers.get(remoteUid);
@@ -1005,11 +1036,42 @@ export class WebRtcVoiceEngine {
     return this.peerVolumes.has(remoteUid) ? this.peerVolumes.get(remoteUid) : 1;
   }
 
-  buildIceServers(useTurn = false) {
-    const servers = [
-      { urls: "stun:stun.l.google.com:19302" },
-      { urls: "stun:stun1.l.google.com:19302" },
+  buildStunUrls() {
+    const urls = [
+      "stun:stun.l.google.com:19302",
+      "stun:stun1.l.google.com:19302",
+      "stun:stun.cloudflare.com:3478",
     ];
+    const seen = new Set(urls.map((u) => u.toLowerCase()));
+    let derivedCount = 0;
+    for (const raw of this.normalizedTurnUrls) {
+      const lower = raw.toLowerCase();
+      if (lower.startsWith("stun:")) {
+        const clean = raw.split("?")[0];
+        const key = clean.toLowerCase();
+        if (!seen.has(key) && derivedCount < 2) {
+          seen.add(key);
+          urls.push(clean);
+          derivedCount++;
+        }
+        continue;
+      }
+      // Derive credential-free UDP STUN URLs from turn: URLs (0 bytes of TURN relay quota).
+      if (lower.startsWith("turn:") && !/transport\s*=\s*tcp/i.test(lower) && derivedCount < 2) {
+        const stunUrl = "stun:" + raw.slice(5).split("?")[0];
+        const key = stunUrl.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          urls.push(stunUrl);
+          derivedCount++;
+        }
+      }
+    }
+    return urls;
+  }
+
+  buildIceServers(useTurn = false) {
+    const servers = this.buildStunUrls().map((url) => ({ urls: url }));
     if (useTurn && this.isTurnConfigured) {
       const urls = this.normalizedTurnUrls;
       servers.push({
@@ -1019,6 +1081,47 @@ export class WebRtcVoiceEngine {
       });
     }
     return servers;
+  }
+
+  shouldEnableTurnOnFailure(meta, now = Date.now()) {
+    if (this.hideIp || !this.isTurnConfigured || meta.useTurn) return false;
+    if (!meta.polite) return true;
+    const remoteHasRelay = Boolean(meta.remoteIce?.relay > 0 || meta.remoteRelayAt > 0);
+    if (!remoteHasRelay) return true;
+    return meta.remoteRelayAt > 0 && now - meta.remoteRelayAt >= 8000;
+  }
+
+  recordCandidateMeta(meta, side, candidateStr) {
+    const cStr = String(candidateStr || "");
+    if (!cStr) return;
+    const isLocal = side === "local";
+    if (/\.local\b/i.test(cStr)) {
+      if (isLocal) meta.localMdns = true;
+      else meta.remoteMdns = true;
+    }
+    const m = cStr.match(/\btyp\s+(host|srflx|relay)\b/i);
+    if (m) {
+      const t = m[1].toLowerCase();
+      const bucket = isLocal ? meta.localIce : meta.remoteIce;
+      bucket[t] = (bucket[t] || 0) + 1;
+      if (!isLocal && t === "relay" && !meta.remoteRelayAt) {
+        meta.remoteRelayAt = Date.now();
+      }
+      if (t === "host") {
+        // Parse candidate IP (field index 4) strictly for anonymous IPv4 /24 subnet match & v6 flag.
+        const parts = cStr.replace(/^a=candidate:/i, "").replace(/^candidate:/i, "").trim().split(/\s+/);
+        const addr = parts[4] || "";
+        if (addr && !/\.local$/i.test(addr)) {
+          const v4 = addr.match(/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/);
+          if (v4) {
+            (isLocal ? meta.localV4Prefixes : meta.remoteV4Prefixes).add(v4[1]);
+          } else if (addr.includes(":")) {
+            if (isLocal) meta.localHostV6 = true;
+            else meta.remoteHostV6 = true;
+          }
+        }
+      }
+    }
   }
 
   getOrCreatePeerMeta(remoteUid) {
@@ -1034,11 +1137,16 @@ export class WebRtcVoiceEngine {
         lastRestartAt: 0,
         checkingSince: 0,
         remoteDescAt: 0,
+        remoteRelayAt: 0,
         iceHintShown: false,
         localIce: { host: 0, srflx: 0, relay: 0 },
         remoteIce: { host: 0, srflx: 0, relay: 0 },
         localMdns: false,
         remoteMdns: false,
+        localV4Prefixes: new Set(),
+        remoteV4Prefixes: new Set(),
+        localHostV6: false,
+        remoteHostV6: false,
         iceErr: "",
       };
       this.peerMeta.set(remoteUid, meta);
@@ -1113,11 +1221,16 @@ export class WebRtcVoiceEngine {
     meta.disconnectedAt = 0;
     meta.checkingSince = 0;
     meta.remoteDescAt = 0;
+    meta.remoteRelayAt = 0;
     meta.iceHintShown = false;
     meta.localIce = { host: 0, srflx: 0, relay: 0 };
     meta.remoteIce = { host: 0, srflx: 0, relay: 0 };
     meta.localMdns = false;
     meta.remoteMdns = false;
+    meta.localV4Prefixes = new Set();
+    meta.remoteV4Prefixes = new Set();
+    meta.localHostV6 = false;
+    meta.remoteHostV6 = false;
     meta.iceErr = "";
     meta.makingOffer = false;
     meta.ignoreOffer = false;
@@ -1141,12 +1254,7 @@ export class WebRtcVoiceEngine {
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         const cStr = event.candidate.candidate || "";
-        if (/\.local\b/i.test(cStr)) meta.localMdns = true;
-        const m = cStr.match(/\btyp\s+(host|srflx|relay)\b/i);
-        if (m) {
-          const t = m[1].toLowerCase();
-          meta.localIce[t] = (meta.localIce[t] || 0) + 1;
-        }
+        this.recordCandidateMeta(meta, "local", cStr);
         this.signalsSent++;
         this.onSendSignal(remoteUid, "ice", {
           candidate: cStr,
@@ -1163,10 +1271,12 @@ export class WebRtcVoiceEngine {
         if (!meta.checkingSince) meta.checkingSince = Date.now();
       } else if (s === "failed") {
         meta.checkingSince = 0;
-        if (Date.now() - meta.lastRestartAt >= 3000) {
+        const now = Date.now();
+        const cooldown = meta.useTurn ? 5000 : 3000;
+        if (now - meta.lastRestartAt >= cooldown) {
           let needsRecreate = false;
           let enabled = false;
-          if (!this.hideIp && this.isTurnConfigured && !meta.useTurn && !meta.polite) {
+          if (this.shouldEnableTurnOnFailure(meta, now)) {
             const fb = this.enableTurnFallbackForPeer(remoteUid);
             needsRecreate = fb.needsRecreate;
             enabled = fb.enabled;
@@ -1183,6 +1293,7 @@ export class WebRtcVoiceEngine {
         meta.iceHintShown = false;
         meta.iceErr = "";
         this.setupMediaSession();
+        this.ensureRemoteTracksBound(remoteUid, pc);
         this.refreshRemotePlayback(false);
       } else {
         meta.checkingSince = 0;
@@ -1194,10 +1305,12 @@ export class WebRtcVoiceEngine {
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
       if (s === "failed") {
-        if (Date.now() - meta.lastRestartAt >= 3000) {
+        const now = Date.now();
+        const cooldown = meta.useTurn ? 5000 : 3000;
+        if (now - meta.lastRestartAt >= cooldown) {
           let needsRecreate = false;
           let enabled = false;
-          if (!this.hideIp && this.isTurnConfigured && !meta.useTurn && !meta.polite) {
+          if (this.shouldEnableTurnOnFailure(meta, now)) {
             const fb = this.enableTurnFallbackForPeer(remoteUid);
             needsRecreate = fb.needsRecreate;
             enabled = fb.enabled;
@@ -1211,6 +1324,7 @@ export class WebRtcVoiceEngine {
       } else if (s === "connected") {
         meta.disconnectedAt = 0;
         this.setupMediaSession();
+        this.ensureRemoteTracksBound(remoteUid, pc);
         this.refreshRemotePlayback(false);
       }
       this.emitPeerHealth();
@@ -1277,6 +1391,27 @@ export class WebRtcVoiceEngine {
     }
   }
 
+  ensureRemoteTracksBound(remoteUid, pc) {
+    if (!pc || typeof pc.getReceivers !== "function") return false;
+    const liveTrack = pc
+      .getReceivers()
+      .map((r) => r.track)
+      .find((t) => t && t.kind === "audio" && t.readyState === "live");
+    if (!liveTrack) return false;
+    const currentStream = this.remoteStreams.get(remoteUid);
+    const hasCurrentTrack =
+      currentStream &&
+      typeof currentStream.getAudioTracks === "function" &&
+      currentStream.getAudioTracks().some((t) => t.id === liveTrack.id && t.readyState === "live");
+    const el = this.remoteAudioElements.get(remoteUid);
+    if (!hasCurrentTrack || !el || el.srcObject !== currentStream) {
+      const nextStream = hasCurrentTrack ? currentStream : new MediaStream([liveTrack]);
+      this.attachRemoteStream(remoteUid, nextStream, !hasCurrentTrack);
+      return true;
+    }
+    return false;
+  }
+
   attachRemoteStream(remoteUid, stream, forceRebind = false) {
     this.remoteStreams.set(remoteUid, stream);
     let el = this.remoteAudioElements.get(remoteUid);
@@ -1284,6 +1419,7 @@ export class WebRtcVoiceEngine {
       el = document.createElement("audio");
       el.autoplay = true;
       el.playsInline = true;
+      el.muted = false;
       el.setAttribute("playsinline", "");
       el.setAttribute("autoplay", "");
       el.dataset.peerUid = remoteUid;
@@ -1299,6 +1435,7 @@ export class WebRtcVoiceEngine {
         el.srcObject = stream;
       } catch (_) {}
     }
+    el.muted = false;
     el.volume = this.getParticipantVolume(remoteUid);
     if (this.selectedOutputId) {
       this.applySinkIdToElement(el, this.selectedOutputId);
@@ -1401,6 +1538,9 @@ export class WebRtcVoiceEngine {
           await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
         }
         await pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: signal.sdp }));
+        if (/\btyp\s+relay\b/i.test(signal.sdp) && !meta.remoteRelayAt) {
+          meta.remoteRelayAt = Date.now();
+        }
         if (!meta.remoteDescAt) meta.remoteDescAt = Date.now();
         meta.ignoreOffer = false;
         await this.flushPendingIce(remoteUid, pc);
@@ -1418,6 +1558,9 @@ export class WebRtcVoiceEngine {
       const meta = this.getOrCreatePeerMeta(remoteUid);
       try {
         await pc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: signal.sdp }));
+        if (/\btyp\s+relay\b/i.test(signal.sdp) && !meta.remoteRelayAt) {
+          meta.remoteRelayAt = Date.now();
+        }
         if (!meta.remoteDescAt) meta.remoteDescAt = Date.now();
         meta.ignoreOffer = false;
         await this.flushPendingIce(remoteUid, pc);
@@ -1430,13 +1573,7 @@ export class WebRtcVoiceEngine {
 
     if (signal.kind === "ice" && signal.candidate) {
       const meta = this.getOrCreatePeerMeta(remoteUid);
-      const rawCand = String(signal.candidate);
-      if (/\.local\b/i.test(rawCand)) meta.remoteMdns = true;
-      const m = rawCand.match(/\btyp\s+(host|srflx|relay)\b/i);
-      if (m) {
-        const t = m[1].toLowerCase();
-        meta.remoteIce[t] = (meta.remoteIce[t] || 0) + 1;
-      }
+      this.recordCandidateMeta(meta, "remote", signal.candidate);
       const candInit = {
         candidate: signal.candidate,
         sdpMLineIndex: typeof signal.sdpMLineIndex === "number" ? signal.sdpMLineIndex : 0,
@@ -1552,7 +1689,16 @@ export class WebRtcVoiceEngine {
   async getActiveRouteInfo() {
     const entries = Array.from(this.peerConnections.entries());
     if (entries.length === 0) {
-      const idle = { total: 0, relayPeers: 0, directPeers: 0, pendingPeers: 0, mode: "idle", pairTag: "" };
+      const idle = {
+        total: 0,
+        relayPeers: 0,
+        directPeers: 0,
+        pendingPeers: 0,
+        mode: "idle",
+        pairTag: "",
+        tx: 0,
+        rx: 0,
+      };
       this.lastRouteInfo = idle;
       return idle;
     }
@@ -1561,15 +1707,23 @@ export class WebRtcVoiceEngine {
       entries.map(async ([, pc]) => {
         try {
           if (pc.connectionState === "closed") {
-            return { kind: "pending", tag: "" };
+            return { kind: "pending", tag: "", tx: 0, rx: 0 };
           }
           const stats = await pc.getStats();
           let selectedPair = null;
+          let tx = 0;
+          let rx = 0;
 
           stats.forEach((report) => {
             if (report.type === "transport" && report.selectedCandidatePairId) {
               const pair = stats.get(report.selectedCandidatePairId);
               if (pair) selectedPair = pair;
+            }
+            const isAudio = report.kind === "audio" || report.mediaType === "audio";
+            if (report.type === "outbound-rtp" && isAudio && !report.isRemote) {
+              tx += Number(report.packetsSent || 0);
+            } else if (report.type === "inbound-rtp" && isAudio && !report.isRemote) {
+              rx += Number(report.packetsReceived || 0);
             }
           });
           if (!selectedPair) {
@@ -1584,17 +1738,19 @@ export class WebRtcVoiceEngine {
             });
           }
           if (!selectedPair) {
-            return { kind: "pending", tag: "" };
+            return { kind: "pending", tag: "", tx, rx };
           }
           const localCand = stats.get(selectedPair.localCandidateId);
           const remoteCand = stats.get(selectedPair.remoteCandidateId);
           const lt = localCand?.candidateType || "?";
           const rt = remoteCand?.candidateType || "?";
-          const tag = `${lt[0]}-${rt[0]}`;
+          const protoRaw = String(localCand?.protocol || remoteCand?.protocol || "").toLowerCase();
+          const protoTag = protoRaw === "udp" ? "/u" : protoRaw === "tcp" ? "/t" : "";
+          const tag = `${lt[0]}-${rt[0]}${protoTag}`;
           const isRelay = lt === "relay" || rt === "relay";
-          return { kind: isRelay ? "relay" : "direct", tag };
+          return { kind: isRelay ? "relay" : "direct", tag, tx, rx };
         } catch (_) {
-          return { kind: "pending", tag: "" };
+          return { kind: "pending", tag: "", tx: 0, rx: 0 };
         }
       })
     );
@@ -1604,7 +1760,11 @@ export class WebRtcVoiceEngine {
     let pendingPeers = 0;
     let relayTag = "";
     let directTag = "";
+    let txTotal = 0;
+    let rxTotal = 0;
     for (const r of results) {
+      txTotal += r.tx || 0;
+      rxTotal += r.rx || 0;
       if (r.kind === "relay") {
         relayPeers++;
         if (!relayTag) relayTag = r.tag;
@@ -1622,9 +1782,47 @@ export class WebRtcVoiceEngine {
     else if (relayPeers > 0) mode = "relay";
     else if (directPeers > 0) mode = "direct";
 
-    const info = { total: entries.length, relayPeers, directPeers, pendingPeers, mode, pairTag };
+    const info = {
+      total: entries.length,
+      relayPeers,
+      directPeers,
+      pendingPeers,
+      mode,
+      pairTag,
+      tx: txTotal,
+      rx: rxTotal,
+    };
     this.lastRouteInfo = info;
     return info;
+  }
+
+  getAudioOutputFlag(remoteUid) {
+    const el = this.remoteAudioElements.get(remoteUid);
+    if (!el) return "no";
+    let flags = "";
+    if (el.paused) flags += "P";
+    if (el.muted) flags += "M";
+    if (el.volume === 0) flags += "0";
+    const stream = this.remoteStreams.get(remoteUid);
+    const tracks = stream && typeof stream.getAudioTracks === "function" ? stream.getAudioTracks() : [];
+    const liveTrack = tracks.find((t) => t.readyState === "live");
+    if (!liveTrack) flags += "e";
+    else if (liveTrack.muted) flags += "t";
+    return flags || "ok";
+  }
+
+  getLanMatchFlag(meta) {
+    if (!meta) return "";
+    const lp = meta.localV4Prefixes;
+    const rp = meta.remoteV4Prefixes;
+    if (lp && rp && lp.size > 0 && rp.size > 0) {
+      for (const p of lp) {
+        if (rp.has(p)) return "1";
+      }
+      return "0";
+    }
+    if (meta.localHostV6 && meta.remoteHostV6) return "6";
+    return "";
   }
 
   getCompactDebugText() {
@@ -1632,7 +1830,11 @@ export class WebRtcVoiceEngine {
       ? "нет"
       : !this.localAudioTrack
         ? "null"
-        : this.localAudioTrack.readyState;
+        : this.localAudioTrack.readyState === "live"
+          ? this.isMuted
+            ? "mute"
+            : "live"
+          : "end";
     const ctxState = this.audioCtx?.state || "none";
     const pairPart = this.lastRouteInfo?.pairTag ? `(${this.lastRouteInfo.pairTag})` : "";
     const routeTag =
@@ -1646,16 +1848,24 @@ export class WebRtcVoiceEngine {
         ? "..."
         : "-";
     let iceDiag = "";
-    const firstMeta = this.peerMeta.values().next().value;
-    if (firstMeta) {
+    let audioDiag = "";
+    const firstPeerEntry = this.peerMeta.entries().next().value;
+    if (firstPeerEntry) {
+      const [firstUid, firstMeta] = firstPeerEntry;
       const li = firstMeta.localIce || { host: 0, srflx: 0, relay: 0 };
       const ri = firstMeta.remoteIce || { host: 0, srflx: 0, relay: 0 };
       const mdns = `${firstMeta.localMdns ? 1 : 0}/${firstMeta.remoteMdns ? 1 : 0}`;
-      iceDiag = ` · L:${li.host}/${li.srflx}/${li.relay} R:${ri.host}/${ri.srflx}/${ri.relay} m:${mdns}`;
+      const lan = this.getLanMatchFlag(firstMeta);
+      const lanPart = lan ? ` lan:${lan}` : "";
+      iceDiag = ` · L:${li.host}/${li.srflx}/${li.relay} R:${ri.host}/${ri.srflx}/${ri.relay} m:${mdns}${lanPart}`;
       if (firstMeta.useTurn && !this.hideIp) iceDiag += " fb:1";
       if (firstMeta.iceErr) iceDiag += ` ie:${firstMeta.iceErr}`;
+      const tx = Number(this.lastRouteInfo?.tx || 0);
+      const rx = Number(this.lastRouteInfo?.rx || 0);
+      const aFlag = this.getAudioOutputFlag(firstUid);
+      audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v30 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}`;
+    const base = `v31 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

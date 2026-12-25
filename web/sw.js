@@ -1,12 +1,12 @@
-const CACHE_NAME = "voice-room-web-v30";
+const CACHE_NAME = "voice-room-web-v31";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=30",
-  "./app.js?v=30",
-  "./friends.js?v=30",
-  "./webrtc.js?v=30",
-  "./voice-effects.js?v=30",
+  "./styles.css?v=31",
+  "./app.js?v=31",
+  "./friends.js?v=31",
+  "./webrtc.js?v=31",
+  "./voice-effects.js?v=31",
   "./assets/favicon-64.png",
   "./assets/apple-touch-icon.png",
   "./assets/icon-tboycall-192.png",
