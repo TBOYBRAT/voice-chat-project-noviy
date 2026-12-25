@@ -44,6 +44,15 @@ function saveDevicePrefs(inputId, outputId) {
 // Note: Synthetic looping WAV keep-alive removed intentionally because on
 // Samsung/Android Chrome it forces STREAM_MUSIC audio focus and can silence WebRTC calls.
 
+function detectIosDevice() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return (
+    /iP(ad|hone|od)/.test(ua) ||
+    (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1)
+  );
+}
+
 export class WebRtcVoiceEngine {
   constructor({
     myUid,
@@ -100,6 +109,8 @@ export class WebRtcVoiceEngine {
     this.localAnalyser = null;
     this.localAnalyserSource = null;
     this.remoteAnalysers = new Map();
+    this.isIosDevice = detectIosDevice();
+    this.remoteAudioGains = new Map(); // iOS only: remoteUid -> { stream, source, gain }
     this.localRms = 0;
     this.signalsSent = 0;
     this.signalsReceived = 0;
@@ -248,6 +259,10 @@ export class WebRtcVoiceEngine {
       const Ctor = window.AudioContext || window.webkitAudioContext;
       if (!Ctor) return null;
       if (!this.audioCtx || this.audioCtx.state === "closed") {
+        // Old GainNodes belong to the closed context; clear so they get recreated on the new one.
+        for (const uid of Array.from(this.remoteAudioGains.keys())) {
+          this.disposeRemoteGain(uid);
+        }
         this.audioCtx = new Ctor();
         this.audioCtx.addEventListener("statechange", () => {
           if (
@@ -258,6 +273,7 @@ export class WebRtcVoiceEngine {
           ) {
             this.audioCtx.resume().catch(() => {});
           }
+          this.syncRemoteGainStates();
         });
         if (this.selectedOutputId) {
           this.applySinkIdToAudioContext(this.selectedOutputId);
@@ -293,9 +309,7 @@ export class WebRtcVoiceEngine {
           // ignore
         }
       }
-      el.muted = false;
-      el.muted = false;
-      el.volume = this.getParticipantVolume(remoteUid);
+      this.applyRemoteVolume(remoteUid, el);
       if (this.selectedOutputId) {
         this.applySinkIdToElement(el, this.selectedOutputId);
       }
@@ -1017,13 +1031,93 @@ export class WebRtcVoiceEngine {
     }
   }
 
+  setupRemoteGain(remoteUid, stream) {
+    if (!this.isIosDevice || !stream) return null;
+    const ctx = this.audioCtx;
+    if (!ctx || ctx.state === "closed") return null;
+    const existing = this.remoteAudioGains.get(remoteUid);
+    if (existing && existing.stream === stream) return existing;
+    this.disposeRemoteGain(remoteUid);
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const gain = ctx.createGain();
+      gain.gain.value = this.getParticipantVolume(remoteUid);
+      source.connect(gain);
+      gain.connect(ctx.destination);
+      const entry = { stream, source, gain };
+      this.remoteAudioGains.set(remoteUid, entry);
+      return entry;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  disposeRemoteGain(remoteUid) {
+    const entry = this.remoteAudioGains.get(remoteUid);
+    if (!entry) return;
+    try { entry.source?.disconnect(); } catch (_) {}
+    try { entry.gain?.disconnect(); } catch (_) {}
+    this.remoteAudioGains.delete(remoteUid);
+  }
+
+  isRemoteGainActive(remoteUid) {
+    return Boolean(
+      this.isIosDevice &&
+        this.remoteAudioGains.has(remoteUid) &&
+        this.audioCtx &&
+        this.audioCtx.state === "running"
+    );
+  }
+
+  applyRemoteVolume(remoteUid, el = this.remoteAudioElements.get(remoteUid)) {
+    const vol = this.getParticipantVolume(remoteUid);
+    const gainEntry = this.remoteAudioGains.get(remoteUid);
+    if (gainEntry?.gain) {
+      if (this.audioCtx && typeof gainEntry.gain.gain.setTargetAtTime === "function" && vol > 0) {
+        try {
+          gainEntry.gain.gain.setTargetAtTime(vol, this.audioCtx.currentTime, 0.015);
+        } catch (_) {
+          gainEntry.gain.gain.value = vol;
+        }
+      } else {
+        gainEntry.gain.gain.value = vol;
+      }
+    }
+    if (!el) return;
+    if (this.isRemoteGainActive(remoteUid)) {
+      // Keep the raw <audio> element muted while Web Audio GainNode drives volume on iOS
+      // (WebKit still requires the <audio> element to play so WebRTC keeps decoding audio).
+      el.muted = true;
+      el.volume = 0;
+    } else {
+      el.muted = vol === 0;
+      el.volume = vol;
+    }
+  }
+
+  syncRemoteGainStates() {
+    if (!this.isIosDevice) return;
+    if (this.audioCtx?.state === "running") {
+      for (const [remoteUid, stream] of this.remoteStreams.entries()) {
+        this.setupRemoteGain(remoteUid, stream);
+      }
+    }
+    for (const [remoteUid, el] of this.remoteAudioElements.entries()) {
+      this.applyRemoteVolume(remoteUid, el);
+    }
+  }
+
   setParticipantVolume(remoteUid, volume) {
     const clamped = Math.max(0, Math.min(1, Number(volume)));
     this.peerVolumes.set(remoteUid, clamped);
-    const el = this.remoteAudioElements.get(remoteUid);
-    if (el) {
-      el.volume = clamped;
+    if (this.isIosDevice) {
+      const ctx = this.ensureAudioContext();
+      const stream = this.remoteStreams.get(remoteUid);
+      if (ctx && stream) {
+        this.setupRemoteGain(remoteUid, stream);
+      }
     }
+    this.applyRemoteVolume(remoteUid);
   }
 
   getParticipantVolume(remoteUid) {
@@ -1435,8 +1529,11 @@ export class WebRtcVoiceEngine {
         el.srcObject = stream;
       } catch (_) {}
     }
-    el.muted = false;
-    el.volume = this.getParticipantVolume(remoteUid);
+    if (this.isIosDevice) {
+      this.ensureAudioContext();
+      this.setupRemoteGain(remoteUid, stream);
+    }
+    this.applyRemoteVolume(remoteUid, el);
     if (this.selectedOutputId) {
       this.applySinkIdToElement(el, this.selectedOutputId);
     }
@@ -1801,8 +1898,13 @@ export class WebRtcVoiceEngine {
     if (!el) return "no";
     let flags = "";
     if (el.paused) flags += "P";
-    if (el.muted) flags += "M";
-    if (el.volume === 0) flags += "0";
+    if (this.isRemoteGainActive(remoteUid)) {
+      const g = this.remoteAudioGains.get(remoteUid)?.gain?.gain?.value;
+      if (g === 0) flags += "0";
+    } else {
+      if (el.muted) flags += "M";
+      if (el.volume === 0) flags += "0";
+    }
     const stream = this.remoteStreams.get(remoteUid);
     const tracks = stream && typeof stream.getAudioTracks === "function" ? stream.getAudioTracks() : [];
     const liveTrack = tracks.find((t) => t.readyState === "live");
@@ -1865,7 +1967,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v35 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v36 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
@@ -1883,6 +1985,7 @@ export class WebRtcVoiceEngine {
       try { node.source.disconnect(); } catch (_) {}
     }
     this.remoteAnalysers.delete(remoteUid);
+    this.disposeRemoteGain(remoteUid);
 
     const el = this.remoteAudioElements.get(remoteUid);
     if (el) {
