@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=28";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=28";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -48,7 +48,7 @@ import {
   sendRoomInvite,
   deleteRoomInvite,
   updateMyPresence,
-} from "./friends.js";
+} from "./friends.js?v=28";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -333,6 +333,8 @@ const state = {
   friendRequests: [],
   invites: [],
   invitedRecently: new Set(),
+  sentInvites: [],
+  roomJoinedAtMs: 0,
   pendingRemoveFriend: null,
   handledSignalIds: new Set(),
   heartbeatTimer: null,
@@ -355,6 +357,7 @@ const state = {
   homeTab: "friends",
   homeSearchQuery: "",
   callStartedAt: 0,
+  currentCallMeta: null,
   callHistory: [],
   pendingFriendUid: String(new URLSearchParams(window.location.search).get("friend") || "").trim(),
   pendingFriendTag: "",
@@ -1659,7 +1662,8 @@ function renderInviteFriendsModal() {
         if (!state.roomCode || !state.profile) return;
         btn.disabled = true;
         try {
-          await sendRoomInvite(state.db, state.profile, f.uid, state.roomCode);
+          const inviteId = await sendRoomInvite(state.db, state.profile, f.uid, state.roomCode);
+          if (inviteId) state.sentInvites.push({ friendUid: f.uid, inviteId });
           state.invitedRecently.add(f.uid);
           btn.textContent = "Позвано";
           btn.className = "btn btn-outline btn-sm";
@@ -1803,7 +1807,8 @@ async function createRoom(inviteFriend = null) {
       state.currentCallMeta = { direction: "outgoing", label: targetFriend.displayName };
       enterRoomScreen(roomCode, engine);
       try {
-        await sendRoomInvite(state.db, state.profile, targetFriend.uid, roomCode);
+        const inviteId = await sendRoomInvite(state.db, state.profile, targetFriend.uid, roomCode);
+        if (inviteId) state.sentInvites.push({ friendUid: targetFriend.uid, inviteId });
         state.invitedRecently.add(targetFriend.uid);
         showToast(`Звоним ${targetFriend.displayName}…`);
       } catch (invErr) {
@@ -1908,6 +1913,8 @@ async function joinRoomByCode(rawRoomCode, friendLabel = "") {
         };
         if (state.profile.avatarBase64 && state.profile.avatarBase64.length <= 180_000) {
           partUpdate.avatarBase64 = state.profile.avatarBase64;
+        } else {
+          partUpdate.avatarBase64 = deleteField();
         }
         tx.update(partRef, partUpdate);
       } else {
@@ -2010,6 +2017,8 @@ function enterRoomScreen(roomCode, engine) {
   engine.setupMediaSession?.();
   state.handledSignalIds.clear();
   state.invitedRecently.clear();
+  state.sentInvites = [];
+  state.roomJoinedAtMs = Date.now();
   state.participants = [];
   state.messages = [];
   state.isLeaving = false;
@@ -2121,10 +2130,25 @@ function startRoomListeners(roomCode) {
         where("toUid", "==", uid)
       ),
       (snap) => {
-        snap.docs.forEach((docSnap) => {
-          if (state.handledSignalIds.has(docSnap.id)) return;
+        const kindOrder = { offer: 0, answer: 1, ice: 2, bye: 3 };
+        const freshDocs = snap.docs
+          .filter((docSnap) => !state.handledSignalIds.has(docSnap.id))
+          .map((docSnap) => ({ docSnap, signal: docSnap.data() }))
+          .sort((a, b) => {
+            const ta = getTimestampMs(a.signal.createdAt);
+            const tb = getTimestampMs(b.signal.createdAt);
+            if (ta !== tb) return ta - tb;
+            return (kindOrder[a.signal.kind] ?? 9) - (kindOrder[b.signal.kind] ?? 9);
+          });
+
+        const minValidMs = state.roomJoinedAtMs ? state.roomJoinedAtMs - 15_000 : 0;
+        freshDocs.forEach(({ docSnap, signal }) => {
           state.handledSignalIds.add(docSnap.id);
-          const signal = docSnap.data();
+          const tsMs = getTimestampMs(signal.createdAt);
+          if (minValidMs && tsMs > 0 && tsMs < minValidMs) {
+            deleteDoc(docSnap.ref).catch(() => {});
+            return;
+          }
           state.voiceEngine?.handleIncomingSignal(signal);
           deleteDoc(docSnap.ref).catch(() => {});
         });
@@ -2204,7 +2228,7 @@ function sendSignal(roomCode, toUid, kind, extra = {}) {
   if (typeof extra.sdpMLineIndex === "number" && extra.sdpMLineIndex >= 0 && extra.sdpMLineIndex <= 32) {
     payload.sdpMLineIndex = Math.trunc(extra.sdpMLineIndex);
   }
-  setDoc(doc(collection(state.db, "rooms", roomCode, "signals")), payload).catch((err) => {
+  return setDoc(doc(collection(state.db, "rooms", roomCode, "signals")), payload).catch((err) => {
     if (state.voiceEngine) {
       state.voiceEngine.lastError = `tx:${kind}:${err?.code || err?.message || "err"}`;
     }
@@ -2301,6 +2325,9 @@ function updateRoomStatusUI() {
     dotCls = "dot-amber";
   } else if (state.signalingStatus !== "connected") {
     text = "Подключение аудио…";
+    dotCls = "dot-amber";
+  } else if (state.peerHealth.total > 0 && state.peerHealth.connected < state.peerHealth.total) {
+    text = "Соединение с собеседником…";
     dotCls = "dot-amber";
   } else if (engine.isMuted) {
     text = "Подключено · Микрофон выключен";
@@ -2740,8 +2767,55 @@ function updateVoiceEffectUI() {
 // --- PARTICIPANTS (PULSING GLOW STRICTLY ON AVATAR ONLY) ---
 function renderParticipants() {
   const list = $("participants-list");
-  list.replaceChildren();
+  if (!list) return;
   const myUid = state.user?.uid;
+  const nextIds = state.participants.map((p) => p.userId).join("|");
+  const existingCards = Array.from(list.querySelectorAll("[data-participant-card]"));
+  const existingIds = existingCards.map((el) => el.dataset.participantCard).join("|");
+
+  // Patch existing cards in-place so 25s heartbeats never interrupt volume slider dragging
+  if (existingCards.length > 0 && existingIds === nextIds) {
+    for (const p of state.participants) {
+      const card = existingCards.find((el) => el.dataset.participantCard === p.userId);
+      if (!card) continue;
+      const isSelf = p.userId === myUid;
+      const isSpeaking = state.speakingUids.has(p.userId);
+      const av = card.querySelector(".avatar");
+      if (av) av.classList.toggle("speaking", isSpeaking);
+      const nameEl = card.querySelector(".participant-name");
+      if (nameEl) nameEl.textContent = `${p.displayName || "Участник"}${isSelf ? " (вы)" : ""}`;
+      const badge = peerBadge(p, isSelf);
+      const statusPill = card.querySelector(".status-pill");
+      if (statusPill) {
+        statusPill.className = `status-pill${badge.cls ? ` ${badge.cls}` : ""}`;
+        const dot = statusPill.querySelector(".status-dot");
+        if (dot) dot.className = `status-dot ${badge.dot}`;
+        const statusText = statusPill.querySelector("span:last-child");
+        if (statusText) statusText.textContent = badge.label;
+      }
+      const isPeerMuted = Boolean(p.muted || p.audioState === "mic_denied");
+      const micIndicator = card.querySelector(".participant-mic-icon");
+      if (micIndicator) {
+        const prevMuted = micIndicator.dataset.muted === "1";
+        if (prevMuted !== isPeerMuted) {
+          micIndicator.dataset.muted = isPeerMuted ? "1" : "0";
+          micIndicator.className = `participant-mic-icon ${isPeerMuted ? "off" : "on"}`;
+          micIndicator.replaceChildren(makeMicSvg(isPeerMuted));
+        }
+      }
+      const slider = card.querySelector('input[type="range"]');
+      if (slider && document.activeElement !== slider && slider.dataset.dragging !== "1") {
+        const currentVol = state.voiceEngine ? state.voiceEngine.getParticipantVolume(p.userId) : 1;
+        const pctVal = Math.round(currentVol * 100);
+        slider.value = String(pctVal);
+        const pctEl = card.querySelector(".volume-pct");
+        if (pctEl) pctEl.textContent = `${pctVal}%`;
+      }
+    }
+    return;
+  }
+
+  list.replaceChildren();
 
   for (const p of state.participants) {
     const isSelf = p.userId === myUid;
@@ -2788,6 +2862,7 @@ function renderParticipants() {
 
     const isPeerMuted = Boolean(p.muted || p.audioState === "mic_denied");
     const micIndicator = document.createElement("span");
+    micIndicator.dataset.muted = isPeerMuted ? "1" : "0";
     micIndicator.className = `participant-mic-icon ${isPeerMuted ? "off" : "on"}`;
     micIndicator.appendChild(makeMicSvg(isPeerMuted));
     top.appendChild(micIndicator);
@@ -2809,6 +2884,9 @@ function renderParticipants() {
       slider.max = "100";
       slider.value = String(Math.round(currentVol * 100));
       slider.setAttribute("aria-label", `Громкость ${p.displayName || "участника"}`);
+      slider.addEventListener("pointerdown", () => { slider.dataset.dragging = "1"; });
+      slider.addEventListener("pointerup", () => { delete slider.dataset.dragging; });
+      slider.addEventListener("pointercancel", () => { delete slider.dataset.dragging; });
       slider.addEventListener("input", () => {
         const val = Number(slider.value) / 100;
         pct.textContent = `${slider.value}%`;
@@ -2947,7 +3025,20 @@ function setBusy(busy) {
   if (roomsHeadCreate) roomsHeadCreate.disabled = busy;
 }
 
+function finalizeCallHistoryIfActive() {
+  if (!state.callStartedAt) return;
+  const durationSec = Math.round((Date.now() - state.callStartedAt) / 1000);
+  recordCallHistoryEntry({
+    direction: state.currentCallMeta?.direction || "started",
+    label: state.currentCallMeta?.label || "Голосовой чат",
+    durationSec,
+  });
+  state.callStartedAt = 0;
+  state.currentCallMeta = null;
+}
+
 function showClosedModal(reason) {
+  finalizeCallHistoryIfActive();
   $("modal-closed-body").textContent = reason;
   $("modal-closed").classList.remove("hidden");
 }
@@ -2997,18 +3088,11 @@ async function leaveRoomCleanly() {
   const roomCode = state.roomCode;
   const uid = state.user?.uid;
   const peerUids = state.participants.map((p) => p.userId).filter((u) => u && u !== uid);
+  const invitesToCancel = Array.isArray(state.sentInvites) ? [...state.sentInvites] : [];
+  state.sentInvites = [];
   const displayName = state.profile?.displayName || "Участник";
 
-  const durationSec = state.callStartedAt ? Math.round((Date.now() - state.callStartedAt) / 1000) : 0;
-  if (state.callStartedAt) {
-    recordCallHistoryEntry({
-      direction: state.currentCallMeta?.direction || "started",
-      label: state.currentCallMeta?.label || "Голосовой чат",
-      durationSec,
-    });
-    state.callStartedAt = 0;
-    state.currentCallMeta = null;
-  }
+  finalizeCallHistoryIfActive();
 
   cleanupRoomLocalOnly();
   $("modal-leave").classList.add("hidden");
@@ -3021,7 +3105,20 @@ async function leaveRoomCleanly() {
   }
 
   try {
-    peerUids.forEach((peerUid) => sendSignal(roomCode, peerUid, "bye"));
+    // Cancel any unanswered room invites sent from this call
+    invitesToCancel.forEach(({ friendUid, inviteId }) => {
+      if (friendUid && inviteId) {
+        deleteDoc(doc(state.db, "users", friendUid, "invites", inviteId)).catch(() => {});
+      }
+    });
+
+    // Wait briefly for bye signals BEFORE removing self from memberUids (Firestore rule requires membership)
+    if (peerUids.length > 0) {
+      await Promise.race([
+        Promise.allSettled(peerUids.map((peerUid) => sendSignal(roomCode, peerUid, "bye"))),
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+    }
     await setDoc(doc(collection(state.db, "rooms", roomCode, "messages")), {
       senderId: uid,
       senderName: displayName,
@@ -3334,6 +3431,7 @@ function wireEvents() {
   $("btn-cancel-leave").addEventListener("click", () => $("modal-leave").classList.add("hidden"));
   $("btn-confirm-leave").addEventListener("click", leaveRoomCleanly);
   $("btn-closed-ok").addEventListener("click", () => {
+    finalizeCallHistoryIfActive();
     $("modal-closed").classList.add("hidden");
     cleanupRoomLocalOnly();
     showScreen("home");

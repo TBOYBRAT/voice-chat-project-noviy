@@ -281,12 +281,20 @@ export async function removeFriend(db, myUid, friendUid) {
   const batch = writeBatch(db);
   batch.delete(doc(db, "users", myUid, "friends", friendUid));
   batch.delete(doc(db, "users", friendUid, "friends", myUid));
-  batch.delete(doc(db, "friendRequests", pairKey(myUid, friendUid)));
+  const reqRef = doc(db, "friendRequests", pairKey(myUid, friendUid));
+  try {
+    const reqSnap = await getDoc(reqRef);
+    if (reqSnap.exists()) {
+      batch.delete(reqRef);
+    }
+  } catch (_) {
+    // Request doc may not exist or be unreadable; deleting friendship docs still succeeds
+  }
   await batch.commit();
 }
 
 export async function sendRoomInvite(db, myProfile, friendUid, roomCode) {
-  if (!myProfile?.uid || !friendUid || !roomCode) return;
+  if (!myProfile?.uid || !friendUid || !roomCode) return "";
   const invitePayload = {
     fromUid: myProfile.uid,
     fromName: myProfile.displayName,
@@ -297,7 +305,9 @@ export async function sendRoomInvite(db, myProfile, friendUid, roomCode) {
   if (myProfile.avatarBase64 && myProfile.avatarBase64.length <= 180_000) {
     invitePayload.fromAvatarBase64 = myProfile.avatarBase64;
   }
-  await setDoc(doc(collection(db, "users", friendUid, "invites")), invitePayload);
+  const inviteRef = doc(collection(db, "users", friendUid, "invites"));
+  await setDoc(inviteRef, invitePayload);
+  return inviteRef.id;
 }
 
 export async function deleteRoomInvite(db, myUid, inviteId) {
