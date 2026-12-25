@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=42";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=42";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=43";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=43";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -50,7 +50,7 @@ import {
   declineRoomInvite,
   updateMyPresence,
   markMyPresenceOffline,
-} from "./friends.js?v=42";
+} from "./friends.js?v=43";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -736,15 +736,12 @@ function renderHomeHeaderUI() {
   );
   const myTagEl = $("add-friend-my-tag");
   if (myTagEl) myTagEl.textContent = full;
-  const editTagEl = $("edit-profile-full-tag");
-  if (editTagEl) editTagEl.textContent = full;
 }
 
 function openEditProfileModal() {
   if (!state.profile) return;
   state.draftAvatarEdit = state.profile.avatarBase64 || "";
   $("input-nickname").value = state.profile.displayName || "";
-  $("edit-profile-full-tag").textContent = formatFullHandle(state.profile);
   setBanner("edit-profile-error", "");
   renderEditProfileAvatarUI();
   $("modal-edit-profile").classList.remove("hidden");
@@ -2167,7 +2164,6 @@ function enterRoomScreen(roomCode, engine) {
   state.audioDevices = null;
   $("toggle-voice-monitor").checked = false;
 
-  $("room-title").textContent = "Голосовой чат";
   setBanner("room-error-banner", "");
   $("room-mic-banner").classList.toggle("hidden", engine.hasMicPermission);
   $("room-audio-unlock-banner").classList.add("hidden");

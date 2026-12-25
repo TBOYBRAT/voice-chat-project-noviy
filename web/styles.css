@@ -625,7 +625,7 @@ input::placeholder { color: var(--text-dim); }
   align-items: center;
   gap: 8px;
   margin: 4px 16px 8px;
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 14px;
   height: 40px;
   border-radius: 11px;
   background: #272727;
@@ -634,11 +634,6 @@ input::placeholder { color: var(--text-dim); }
 
 .tg-search-bar:focus-within {
   border-color: rgba(184, 31, 61, 0.55);
-}
-
-.tg-search-icon {
-  color: #888888;
-  flex-shrink: 0;
 }
 
 .tg-search-bar input[type="search"] {
@@ -668,7 +663,7 @@ input::placeholder { color: var(--text-dim); }
   border-radius: 50%;
   border: none;
   background: transparent;
-  color: #A8A8A8;
+  color: #888888;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1049,15 +1044,16 @@ input::placeholder { color: var(--text-dim); }
 }
 
 .room-topbar {
-  padding: 10px 14px;
+  padding: 6px 12px;
+  min-height: 46px;
 }
 
 .room-title-wrap {
   min-width: 0;
   flex: 1 1 auto;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
 }
 
 .room-title-line {
@@ -1065,12 +1061,16 @@ input::placeholder { color: var(--text-dim); }
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.room-status-inline {
+  min-width: 0;
+  font-size: 0.78rem;
 }
 
 .invite-header-btn {
   flex-shrink: 0;
-  border-radius: 999px;
-  padding: 0 14px;
 }
 
 .room-main {
@@ -1468,12 +1468,6 @@ input::placeholder { color: var(--text-dim); }
 
 /* Audio Sheet */
 .audio-sheet-title-row { display: flex; align-items: center; gap: 10px; }
-.audio-health-chip {
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--panel-high);
-  font-size: 0.72rem;
-}
 
 .audio-section { display: flex; flex-direction: column; gap: 8px; }
 .audio-mic-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -1571,34 +1565,51 @@ input::placeholder { color: var(--text-dim); }
   word-break: break-word;
 }
 
-/* Voice Effects Picker */
+/* Voice Effects Picker (compact, balanced: Normal full-width + 2x3 grid) */
+#modal-voice-fx .modal-sheet {
+  padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+  gap: 8px;
+}
+#modal-voice-fx .modal-header {
+  gap: 8px;
+}
+#modal-voice-fx .subtitle-sm {
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
 .fx-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
+  gap: 6px;
 }
 .fx-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  min-height: 56px;
+  min-height: 46px;
+  min-width: 0;
   font-family: var(--font-body);
+}
+.fx-card:first-child {
+  grid-column: 1 / -1;
+  min-height: 42px;
+  padding: 6px 10px;
 }
 .fx-card.active {
   border-color: var(--accent);
   background: var(--accent-bg);
 }
 .fx-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   background: var(--panel-high);
   color: var(--accent);
   display: inline-flex;
@@ -1606,22 +1617,34 @@ input::placeholder { color: var(--text-dim); }
   justify-content: center;
   flex-shrink: 0;
 }
-.fx-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.fx-name { font-size: 0.88rem; font-weight: 600; color: var(--text); }
-.fx-desc { font-size: 0.72rem; color: var(--text-muted); }
+.fx-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.fx-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.fx-name { font-size: 0.82rem; font-weight: 600; color: var(--text); line-height: 1.15; }
+.fx-desc {
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .fx-monitor-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
   background: var(--bg);
   border: 1px solid var(--border);
   cursor: pointer;
 }
-.fx-monitor-copy { display: flex; flex-direction: column; gap: 2px; font-size: 0.88rem; }
+.fx-monitor-copy { display: flex; flex-direction: column; gap: 1px; font-size: 0.82rem; }
+.fx-monitor-copy .hint-text { font-size: 0.68rem; }
 .fx-switch {
   appearance: none;
   -webkit-appearance: none;
