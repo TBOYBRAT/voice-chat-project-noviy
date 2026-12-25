@@ -69,7 +69,7 @@ jobs:
                 parsed.turn.credential
             );
             const hasEnvTurn = Boolean(envTurnUrls.length > 0 && envTurn.username && envTurn.credential);
-            const turn = hasParsedTurn ? parsed.turn : hasEnvTurn ? envTurn : { url: "", username: "", credential: "" };
+            const turn = hasEnvTurn ? envTurn : hasParsedTurn ? parsed.turn : { url: "", username: "", credential: "" };
             const finalConfig = { firebase, databaseId, turn };
             if (parsed.googleClientId) finalConfig.googleClientId = parsed.googleClientId;
             fs.writeFileSync("web/config.js", "window.VOICE_ROOM_CONFIG = " + JSON.stringify(finalConfig, null, 2) + ";\n");
