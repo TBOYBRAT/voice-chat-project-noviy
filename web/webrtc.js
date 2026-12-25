@@ -53,6 +53,62 @@ function detectIosDevice() {
   );
 }
 
+// Gently raise Opus target bitrate from WebRTC's ~32 kbps default while keeping mono + FEC
+// so overall voice quality improves cleanly without burning through the 20 GB/mo TURN quota.
+const DEFAULT_OPUS_MAX_AVG_BITRATE = 64000;
+
+function tuneOpusSdp(sdp, maxAvgBitrate = DEFAULT_OPUS_MAX_AVG_BITRATE) {
+  if (!sdp || typeof sdp !== "string") return sdp;
+  const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
+  const lines = sdp.split(eol);
+  let opusPt = null;
+  for (const line of lines) {
+    const m = line.match(/^a=rtpmap:(\d+)\s+opus\/48000(?:\/\d+)?/i);
+    if (m) {
+      opusPt = m[1];
+      break;
+    }
+  }
+  if (!opusPt) return sdp;
+
+  const fmtpPrefix = `a=fmtp:${opusPt} `;
+  let updated = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith(fmtpPrefix)) {
+      let params = lines[i].slice(fmtpPrefix.length).trim();
+      if (/maxaveragebitrate=\d+/i.test(params)) {
+        params = params.replace(/maxaveragebitrate=\d+/i, `maxaveragebitrate=${maxAvgBitrate}`);
+      } else {
+        params = params ? `${params};maxaveragebitrate=${maxAvgBitrate}` : `maxaveragebitrate=${maxAvgBitrate}`;
+      }
+      if (/stereo=\d+/i.test(params)) {
+        params = params.replace(/stereo=\d+/i, "stereo=0");
+      } else {
+        params = `${params};stereo=0`;
+      }
+      if (!/useinbandfec=\d+/i.test(params)) {
+        params = `${params};useinbandfec=1`;
+      }
+      lines[i] = `${fmtpPrefix}${params}`;
+      updated = true;
+      break;
+    }
+  }
+
+  if (!updated) {
+    const rtpmapIdx = lines.findIndex((l) => l.startsWith(`a=rtpmap:${opusPt} `));
+    if (rtpmapIdx >= 0) {
+      lines.splice(
+        rtpmapIdx + 1,
+        0,
+        `${fmtpPrefix}minptime=10;useinbandfec=1;stereo=0;maxaveragebitrate=${maxAvgBitrate}`
+      );
+      updated = true;
+    }
+  }
+  return updated ? lines.join(eol) : sdp;
+}
+
 export class WebRtcVoiceEngine {
   constructor({
     myUid,
@@ -922,8 +978,8 @@ export class WebRtcVoiceEngine {
       if (!Array.isArray(params.encodings) || params.encodings.length === 0) {
         params.encodings = [{}];
       }
-      // Higher Opus ceiling for voice effects prevents low-bitrate/blocky artifacts (still VBR, silent stays ~0.5 kbps)
-      const targetBitrate = this.voiceEffect !== "normal" ? 64000 : 48000;
+      // Gentle Opus bitrate ceiling: clearer voice + crisp effects while staying well inside 20 GB/mo TURN quota
+      const targetBitrate = this.voiceEffect !== "normal" ? 80000 : 64000;
       if (params.encodings[0].maxBitrate !== targetBitrate) {
         params.encodings[0].maxBitrate = targetBitrate;
         sender.setParameters(params).catch(() => {});
@@ -1590,9 +1646,14 @@ export class WebRtcVoiceEngine {
         iceRestart,
       });
       if (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer") return;
-      await pc.setLocalDescription(offer);
+      const tunedOffer = { type: offer.type, sdp: tuneOpusSdp(offer.sdp) };
+      try {
+        await pc.setLocalDescription(tunedOffer);
+      } catch (_) {
+        await pc.setLocalDescription(offer);
+      }
       this.signalsSent++;
-      this.onSendSignal(remoteUid, "offer", { sdp: pc.localDescription?.sdp || offer.sdp });
+      this.onSendSignal(remoteUid, "offer", { sdp: pc.localDescription?.sdp || tunedOffer.sdp });
     } catch (err) {
       this.lastError = `offer: ${err?.name || err?.message || "err"}`;
       console.warn("createOffer failed:", remoteUid, err);
@@ -1607,9 +1668,14 @@ export class WebRtcVoiceEngine {
         offerToReceiveAudio: true,
         offerToReceiveVideo: false,
       });
-      await pc.setLocalDescription(answer);
+      const tunedAnswer = { type: answer.type, sdp: tuneOpusSdp(answer.sdp) };
+      try {
+        await pc.setLocalDescription(tunedAnswer);
+      } catch (_) {
+        await pc.setLocalDescription(answer);
+      }
       this.signalsSent++;
-      this.onSendSignal(remoteUid, "answer", { sdp: pc.localDescription?.sdp || answer.sdp });
+      this.onSendSignal(remoteUid, "answer", { sdp: pc.localDescription?.sdp || tunedAnswer.sdp });
     } catch (err) {
       this.lastError = `answer: ${err?.name || err?.message || "err"}`;
       console.warn("createAnswer failed:", remoteUid, err);
@@ -1992,7 +2058,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v39 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v40 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
