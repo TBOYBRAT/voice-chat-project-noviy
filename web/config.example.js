@@ -7,7 +7,7 @@ window.VOICE_ROOM_CONFIG = {
     projectId: "YOUR_PROJECT_ID",
     appId: "YOUR_WEB_APP_ID",
   },
-  databaseId: "ai-studio-android-voicecha-8bebd940-b4b3-4439-b038-de6afb45ec36",
+  databaseId: "YOUR_FIRESTORE_DATABASE_ID",
   turn: {
     url: "",
     username: "",
