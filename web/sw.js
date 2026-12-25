@@ -1,20 +1,20 @@
-const CACHE_NAME = "voice-room-web-v40";
+const CACHE_NAME = "voice-room-web-v41";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=40",
-  "./app.js?v=40",
-  "./friends.js?v=40",
-  "./webrtc.js?v=40",
-  "./voice-effects.js?v=40",
-  "./assets/favicon-64.png",
-  "./assets/apple-touch-icon.png",
-  "./assets/icon-tboycall-192.png",
-  "./assets/icon-tboycall-512.png",
+  "./styles.css?v=41",
+  "./app.js?v=41",
+  "./friends.js?v=41",
+  "./webrtc.js?v=41",
+  "./voice-effects.js?v=41",
+  "./assets/favicon-64.png?v=41",
+  "./assets/apple-touch-icon.png?v=41",
+  "./assets/icon-tboycall-192.png?v=41",
+  "./assets/icon-tboycall-512.png?v=41",
   "./assets/img_welcome_hero.jpg",
   "./assets/img_empty_chat.jpg",
   "./assets/img_empty_friends.jpg",
-  "./manifest.webmanifest",
+  "./manifest.webmanifest?v=41",
 ];
 
 self.addEventListener("install", (event) => {
