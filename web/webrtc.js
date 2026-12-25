@@ -378,15 +378,15 @@ export class WebRtcVoiceEngine {
       if (ice === "checking") {
         if (!meta.checkingSince) meta.checkingSince = now;
         const checkingMs = now - meta.checkingSince;
-        // Single-leader fallback: impolite peer enables TURN first (~4.5s) to prevent double-restart signal storms.
-        // Polite peer waits as a safety net (~11s) only if leader never recovered the call.
-        const fallbackThreshold = meta.polite ? 11000 : 4500;
+        // Give direct P2P (STUN/mDNS) a full 7.5s on the leader before touching TURN quota.
+        // Polite peer waits 14s as a safety net only if the leader never recovered.
+        const fallbackThreshold = meta.polite ? 14000 : 7500;
         if (
           !this.hideIp &&
           this.isTurnConfigured &&
           !meta.useTurn &&
           checkingMs >= fallbackThreshold &&
-          now - meta.lastRestartAt >= 4500
+          now - meta.lastRestartAt >= 6000
         ) {
           healthChanged = true;
           const fb = this.enableTurnFallbackForPeer(remoteUid);
@@ -397,7 +397,7 @@ export class WebRtcVoiceEngine {
           });
           continue;
         }
-        if (!meta.iceHintShown && checkingMs >= 10000) {
+        if (!meta.iceHintShown && checkingMs >= 15000) {
           meta.iceHintShown = true;
           healthChanged = true;
           this.onNotice?.(
@@ -1017,6 +1017,8 @@ export class WebRtcVoiceEngine {
         iceHintShown: false,
         localIce: { host: 0, srflx: 0, relay: 0 },
         remoteIce: { host: 0, srflx: 0, relay: 0 },
+        localMdns: false,
+        remoteMdns: false,
         iceErr: "",
       };
       this.peerMeta.set(remoteUid, meta);
@@ -1093,6 +1095,8 @@ export class WebRtcVoiceEngine {
     meta.iceHintShown = false;
     meta.localIce = { host: 0, srflx: 0, relay: 0 };
     meta.remoteIce = { host: 0, srflx: 0, relay: 0 };
+    meta.localMdns = false;
+    meta.remoteMdns = false;
     meta.iceErr = "";
     meta.makingOffer = false;
     meta.ignoreOffer = false;
@@ -1114,6 +1118,7 @@ export class WebRtcVoiceEngine {
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         const cStr = event.candidate.candidate || "";
+        if (/\.local\b/i.test(cStr)) meta.localMdns = true;
         const m = cStr.match(/\btyp\s+(host|srflx|relay)\b/i);
         if (m) {
           const t = m[1].toLowerCase();
@@ -1396,7 +1401,9 @@ export class WebRtcVoiceEngine {
 
     if (signal.kind === "ice" && signal.candidate) {
       const meta = this.getOrCreatePeerMeta(remoteUid);
-      const m = String(signal.candidate).match(/\btyp\s+(host|srflx|relay)\b/i);
+      const rawCand = String(signal.candidate);
+      if (/\.local\b/i.test(rawCand)) meta.remoteMdns = true;
+      const m = rawCand.match(/\btyp\s+(host|srflx|relay)\b/i);
       if (m) {
         const t = m[1].toLowerCase();
         meta.remoteIce[t] = (meta.remoteIce[t] || 0) + 1;
@@ -1609,7 +1616,17 @@ export class WebRtcVoiceEngine {
         : this.lastRouteInfo?.mode === "connecting"
         ? "..."
         : "-";
-    const base = `v28 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}`;
+    let iceDiag = "";
+    const firstMeta = this.peerMeta.values().next().value;
+    if (firstMeta) {
+      const li = firstMeta.localIce || { host: 0, srflx: 0, relay: 0 };
+      const ri = firstMeta.remoteIce || { host: 0, srflx: 0, relay: 0 };
+      const mdns = `${firstMeta.localMdns ? 1 : 0}/${firstMeta.remoteMdns ? 1 : 0}`;
+      iceDiag = ` · L:${li.host}/${li.srflx}/${li.relay} R:${ri.host}/${ri.srflx}/${ri.relay} m:${mdns}`;
+      if (firstMeta.useTurn && !this.hideIp) iceDiag += " fb:1";
+      if (firstMeta.iceErr) iceDiag += ` ie:${firstMeta.iceErr}`;
+    }
+    const base = `v29 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

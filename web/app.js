@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=28";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=28";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=29";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=29";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -48,7 +48,7 @@ import {
   sendRoomInvite,
   deleteRoomInvite,
   updateMyPresence,
-} from "./friends.js?v=28";
+} from "./friends.js?v=29";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -2141,7 +2141,7 @@ function startRoomListeners(roomCode) {
             return (kindOrder[a.signal.kind] ?? 9) - (kindOrder[b.signal.kind] ?? 9);
           });
 
-        const minValidMs = state.roomJoinedAtMs ? state.roomJoinedAtMs - 15_000 : 0;
+        const minValidMs = state.roomJoinedAtMs ? state.roomJoinedAtMs - 60_000 : 0;
         freshDocs.forEach(({ docSnap, signal }) => {
           state.handledSignalIds.add(docSnap.id);
           const tsMs = getTimestampMs(signal.createdAt);
