@@ -183,13 +183,13 @@ export class VoiceEffectsProcessor {
     const monitorGain = ctx.createGain();
     monitorGain.gain.value = this.monitorEnabled && !this.isMuted ? 0.65 : 0;
 
-    // Safety limiter so effects never clip or jump wildly in loudness
+    // Safety limiter so effects never clip or jump wildly in loudness, with fast release so consonants stay crisp
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -10;
-    limiter.knee.value = 10;
-    limiter.ratio.value = 10;
+    limiter.threshold.value = -9;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 8;
     limiter.attack.value = 0.004;
-    limiter.release.value = 0.08;
+    limiter.release.value = 0.045;
 
     this.sourceNode = source;
     this.destinationNode = destination;
@@ -209,28 +209,29 @@ export class VoiceEffectsProcessor {
 
     switch (this.currentEffect) {
       case "deep": {
-        const shifter = createPitchShifter(ctx, 0.76, 0.068);
+        // ~15% gentler pitch shift (0.80) + shorter 45ms grain window so start/end consonants are not smeared or swallowed
+        const shifter = createPitchShifter(ctx, 0.8, 0.045);
         const hp = ctx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = 78;
+        hp.frequency.value = 75;
 
         const lowShelf = ctx.createBiquadFilter();
         lowShelf.type = "lowshelf";
-        lowShelf.frequency.value = 205;
-        lowShelf.gain.value = 4.0;
+        lowShelf.frequency.value = 180;
+        lowShelf.gain.value = 3.8;
 
         const presence = ctx.createBiquadFilter();
         presence.type = "peaking";
-        presence.frequency.value = 2300;
-        presence.Q.value = 1.0;
-        presence.gain.value = 4.5;
+        presence.frequency.value = 2600;
+        presence.Q.value = 0.9;
+        presence.gain.value = 5;
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 4900;
+        lp.frequency.value = 5800;
 
         const boost = ctx.createGain();
-        boost.gain.value = 1.0;
+        boost.gain.value = 0.92;
 
         source.connect(hp);
         hp.connect(shifter.input);
