@@ -209,28 +209,28 @@ export class VoiceEffectsProcessor {
 
     switch (this.currentEffect) {
       case "deep": {
-        const shifter = createPitchShifter(ctx, 0.82, 0.062);
+        const shifter = createPitchShifter(ctx, 0.74, 0.072);
         const hp = ctx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = 85;
+        hp.frequency.value = 75;
 
         const lowShelf = ctx.createBiquadFilter();
         lowShelf.type = "lowshelf";
-        lowShelf.frequency.value = 190;
-        lowShelf.gain.value = 3.5;
+        lowShelf.frequency.value = 210;
+        lowShelf.gain.value = 4.5;
 
         const presence = ctx.createBiquadFilter();
         presence.type = "peaking";
-        presence.frequency.value = 2200;
+        presence.frequency.value = 2300;
         presence.Q.value = 1.0;
-        presence.gain.value = 4;
+        presence.gain.value = 4.5;
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 5200;
+        lp.frequency.value = 4800;
 
         const boost = ctx.createGain();
-        boost.gain.value = 1.05;
+        boost.gain.value = 1.0;
 
         source.connect(hp);
         hp.connect(shifter.input);

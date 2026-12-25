@@ -351,7 +351,7 @@ export class WebRtcVoiceEngine {
     this.watchdogTimer = setInterval(() => {
       if (!this.initialized || this.isShuttingDown) return;
       this.runWatchdogTick();
-    }, 1500);
+    }, 1000);
   }
 
   runWatchdogTick() {
@@ -394,8 +394,6 @@ export class WebRtcVoiceEngine {
       if (ice === "checking") {
         if (!meta.checkingSince) meta.checkingSince = now;
         const checkingMs = now - meta.checkingSince;
-        // Anchor TURN fallback strictly after remoteDescription (SDP) is received so Firestore
-        // delivery latency never triggers TURN prematurely.
         const hasRemoteSdp = Boolean(pc.remoteDescription);
         const sdpAnchor = meta.remoteDescAt ? Math.max(meta.checkingSince, meta.remoteDescAt) : meta.checkingSince;
         const sdpCheckingMs = hasRemoteSdp ? now - sdpAnchor : 0;
@@ -403,17 +401,15 @@ export class WebRtcVoiceEngine {
         let canTriggerFallback = false;
         if (!this.hideIp && this.isTurnConfigured && !meta.useTurn && hasRemoteSdp) {
           if (!meta.polite) {
-            canTriggerFallback = sdpCheckingMs >= 2500;
+            canTriggerFallback = sdpCheckingMs >= 1000;
           } else if (!remoteHasRelay) {
-            canTriggerFallback = sdpCheckingMs >= 5500;
+            canTriggerFallback = sdpCheckingMs >= 2000;
           } else {
-            // Remote already offered relay candidates: let srv(h-r)/srv(s-r) connect first
-            // without a premature double TURN restart on the polite side.
             const relayWaitBase = meta.remoteRelayAt || sdpAnchor;
-            canTriggerFallback = now - relayWaitBase >= 10000;
+            canTriggerFallback = now - relayWaitBase >= 3000;
           }
         }
-        if (canTriggerFallback && now - meta.lastRestartAt >= 2500) {
+        if (canTriggerFallback && now - meta.lastRestartAt >= 1000) {
           healthChanged = true;
           const fb = this.enableTurnFallbackForPeer(remoteUid);
           this.restartPeerConnection(remoteUid, {
@@ -446,7 +442,7 @@ export class WebRtcVoiceEngine {
         meta.disconnectedAt = 0;
       }
 
-      const tooLongDisconnected = meta.disconnectedAt > 0 && now - meta.disconnectedAt >= 5000;
+      const tooLongDisconnected = meta.disconnectedAt > 0 && now - meta.disconnectedAt >= 3000;
       const isFailed = ice === "failed" || conn === "failed" || conn === "closed";
       // Only send a gentle initial offer if BOTH peers are completely idle for >7s with no remote description
       const stuckWaitingOffer =
@@ -458,7 +454,7 @@ export class WebRtcVoiceEngine {
 
       if (isFailed || tooLongDisconnected) {
         healthChanged = true;
-        if (now - meta.lastRestartAt >= 8000) {
+        if (now - meta.lastRestartAt >= 4000) {
           let needsRecreate = false;
           let enabled = false;
           if (this.shouldEnableTurnOnFailure(meta, now)) {
@@ -541,13 +537,11 @@ export class WebRtcVoiceEngine {
                 meta.disconnectedAt > 0 &&
                 now - meta.disconnectedAt >= 5000)));
 
-        if (broken && (forceIceRestart || now - meta.lastRestartAt >= 8000)) {
-          let forceRecreate = false;
-          if (isNetworkHandover && !this.hideIp && meta.useTurn) {
-            meta.useTurn = false;
-            forceRecreate = true;
-          }
-          await this.restartPeerConnection(remoteUid, { iceRestart: true, forceRecreate });
+        if (broken && (forceIceRestart || now - meta.lastRestartAt >= 4000)) {
+          await this.restartPeerConnection(remoteUid, {
+            iceRestart: true,
+            forceRecreate: isNetworkHandover,
+          });
         }
       }
 
@@ -1088,7 +1082,7 @@ export class WebRtcVoiceEngine {
     if (!meta.polite) return true;
     const remoteHasRelay = Boolean(meta.remoteIce?.relay > 0 || meta.remoteRelayAt > 0);
     if (!remoteHasRelay) return true;
-    return meta.remoteRelayAt > 0 && now - meta.remoteRelayAt >= 4000;
+    return meta.remoteRelayAt > 0 && now - meta.remoteRelayAt >= 2000;
   }
 
   recordCandidateMeta(meta, side, candidateStr) {
@@ -1235,6 +1229,12 @@ export class WebRtcVoiceEngine {
     meta.makingOffer = false;
     meta.ignoreOffer = false;
 
+    // Always gather STUN and TURN candidates in parallel (iceTransportPolicy stays "all"):
+    // RFC 8445 prefers direct P2P (host/srflx) with zero relayed audio when possible,
+    // while TURN relay is ready instantly with no extra roundtrip when P2P is blocked.
+    if (this.isTurnConfigured) {
+      meta.useTurn = true;
+    }
     const useTurn = Boolean(this.hideIp || meta.useTurn);
     const rtcCfg = {
       iceServers: this.buildIceServers(useTurn),
@@ -1272,7 +1272,7 @@ export class WebRtcVoiceEngine {
       } else if (s === "failed") {
         meta.checkingSince = 0;
         const now = Date.now();
-        const cooldown = meta.useTurn ? 5000 : 3000;
+        const cooldown = meta.useTurn ? 3000 : 1500;
         if (now - meta.lastRestartAt >= cooldown) {
           let needsRecreate = false;
           let enabled = false;
@@ -1306,7 +1306,7 @@ export class WebRtcVoiceEngine {
       const s = pc.connectionState;
       if (s === "failed") {
         const now = Date.now();
-        const cooldown = meta.useTurn ? 5000 : 3000;
+        const cooldown = meta.useTurn ? 3000 : 1500;
         if (now - meta.lastRestartAt >= cooldown) {
           let needsRecreate = false;
           let enabled = false;
@@ -1858,14 +1858,14 @@ export class WebRtcVoiceEngine {
       const lan = this.getLanMatchFlag(firstMeta);
       const lanPart = lan ? ` lan:${lan}` : "";
       iceDiag = ` · L:${li.host}/${li.srflx}/${li.relay} R:${ri.host}/${ri.srflx}/${ri.relay} m:${mdns}${lanPart}`;
-      if (firstMeta.useTurn && !this.hideIp) iceDiag += " fb:1";
+      if (firstMeta.useTurn && !this.hideIp) iceDiag += " tr:1";
       if (firstMeta.iceErr) iceDiag += ` ie:${firstMeta.iceErr}`;
       const tx = Number(this.lastRouteInfo?.tx || 0);
       const rx = Number(this.lastRouteInfo?.rx || 0);
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v34 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v35 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
