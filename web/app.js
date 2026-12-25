@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=45";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=45";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=46";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=46";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=45";
+} from "./friends.js?v=46";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -175,10 +175,11 @@ function replacePreviewAvatar(id, displayName, colorIndex, avatarBase64, sizeCla
 
 function peerBadge(participant, isSelf) {
   if (participant.audioState === "mic_denied") return { label: "Без микрофона", dot: "dot-amber", cls: "" };
-  if (participant.audioState === "muted" || participant.muted) return { label: "Микрофон выкл.", dot: "dot-muted", cls: "" };
-  if (participant.audioState === "connected") return { label: isSelf ? "В эфире" : "Подключён", dot: "dot-mint", cls: "mint" };
   if (participant.audioState === "reconnecting") return { label: "Переподключение…", dot: "dot-amber", cls: "" };
   if (participant.audioState === "failed") return { label: "Нет связи", dot: "dot-rose", cls: "" };
+  if (participant.audioState === "connected" || participant.audioState === "muted") {
+    return { label: isSelf ? "В эфире" : "Подключён", dot: "dot-mint", cls: "mint" };
+  }
   return { label: "Соединение…", dot: "dot-amber", cls: "" };
 }
 
@@ -2511,11 +2512,8 @@ function updateRoomStatusUI() {
   } else if (state.peerHealth.total > 0 && state.peerHealth.connected < state.peerHealth.total) {
     text = "Соединение с собеседником…";
     dotCls = "dot-amber";
-  } else if (engine.isMuted) {
-    text = "Подключено · Микрофон выключен";
-    dotCls = "dot-muted";
   } else {
-    text = "Подключено · Микрофон активен";
+    text = "Подключено";
     dotCls = "dot-mint";
     pillMint = true;
   }
