@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=47" />
+  <link rel="stylesheet" href="./styles.css?v=48" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -200,10 +200,13 @@
           </button>
         </form>
 
-        <!-- 2-Tab Hub Navigation (Друзья / Звонки) -->
+        <!-- 3-Tab Hub Navigation (Друзья / Комнаты / Звонки) -->
         <nav id="home-top-tabs" class="tg-hub-tabs" role="tablist" aria-label="Разделы">
           <button id="home-tab-friends" class="tg-hub-tab active" type="button" role="tab" aria-selected="true">
             <span>Друзья</span>
+          </button>
+          <button id="home-tab-rooms" class="tg-hub-tab" type="button" role="tab" aria-selected="false">
+            <span id="nav-rooms-label">Комнаты</span>
           </button>
           <button id="home-tab-calls" class="tg-hub-tab" type="button" role="tab" aria-selected="false">
             <span>Звонки</span>
@@ -290,21 +293,10 @@
         </section>
       </div>
 
-      <!-- Bottom Navigation Bar (2 tabs matching mockup) -->
-      <nav class="tg-bottom-nav" aria-label="Основная навигация">
-        <button id="nav-btn-social" class="tg-bottom-item active" type="button" aria-current="page">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 3C6.48 3 2 6.82 2 11.53c0 2.13.91 4.08 2.42 5.57-.17 1.38-.82 2.86-.86 2.94a.45.45 0 0 0 .51.63c1.82-.37 3.35-1.18 4.19-1.71 1.18.37 2.44.57 3.74.57 5.52 0 10-3.82 10-8.53S17.52 3 12 3z"/>
-          </svg>
-          <span>Общение</span>
-        </button>
-        <button id="nav-btn-rooms" class="tg-bottom-item" type="button">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm4.5 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-3 7h6v-.5c0-1.1-1.35-2-3-2s-3 .9-3 2v.5zm8-6h5V8.5h-5V10zm0 3h5v-1.5h-5V13zm0 3h3.5v-1.5H13.5V16z"/>
-          </svg>
-          <span id="nav-rooms-label">Комнаты</span>
-        </button>
-      </nav>
+      <!-- Seamless Brand Footer with App Icon -->
+      <footer class="tg-hub-footer" aria-hidden="true">
+        <img src="./assets/spider-mark.png?v=48" alt="" class="tg-hub-brand-icon" />
+      </footer>
     </div>
   </main>
 
@@ -631,6 +623,6 @@
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=47"></script>
+  <script type="module" src="./app.js?v=48"></script>
 </body>
 </html>

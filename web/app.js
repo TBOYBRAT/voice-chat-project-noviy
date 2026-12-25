@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=47";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=47";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=48";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=48";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=47";
+} from "./friends.js?v=48";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -1162,22 +1162,15 @@ function formatShortDate(ms) {
 function setHomeTab(tab) {
   const next = tab === "rooms" || tab === "calls" ? tab : "friends";
   state.homeTab = next;
-  if (next === "friends" || next === "calls") {
-    state.lastSocialTab = next;
-  }
-
-  const inRooms = next === "rooms";
-  const topTabs = $("home-top-tabs");
-  if (topTabs) topTabs.classList.toggle("hidden", inRooms);
 
   const tabMap = {
     friends: ["home-tab-friends", "home-panel-friends"],
-    rooms: [null, "home-panel-rooms"],
+    rooms: ["home-tab-rooms", "home-panel-rooms"],
     calls: ["home-tab-calls", "home-panel-calls"],
   };
   Object.entries(tabMap).forEach(([key, [btnId, panelId]]) => {
     const active = key === next;
-    const btn = btnId ? $(btnId) : null;
+    const btn = $(btnId);
     const panel = $(panelId);
     if (btn) {
       btn.classList.toggle("active", active);
@@ -1188,19 +1181,6 @@ function setHomeTab(tab) {
       panel.classList.toggle("hidden", !active);
     }
   });
-
-  const navSocial = $("nav-btn-social");
-  const navRooms = $("nav-btn-rooms");
-  if (navSocial) {
-    navSocial.classList.toggle("active", !inRooms);
-    if (!inRooms) navSocial.setAttribute("aria-current", "page");
-    else navSocial.removeAttribute("aria-current");
-  }
-  if (navRooms) {
-    navRooms.classList.toggle("active", inRooms);
-    if (inRooms) navRooms.setAttribute("aria-current", "page");
-    else navRooms.removeAttribute("aria-current");
-  }
 }
 
 function syncFriendsEmptyState() {
@@ -3418,14 +3398,14 @@ function wireEvents() {
     renderFriends();
   });
   $("home-tab-friends").addEventListener("click", () => setHomeTab("friends"));
+  $("home-tab-rooms").addEventListener("click", () => {
+    renderRoomsTab();
+    setHomeTab("rooms");
+  });
   $("home-tab-calls").addEventListener("click", () => {
     renderCallsTab();
     setHomeTab("calls");
   });
-  $("nav-btn-social").addEventListener("click", () => {
-    setHomeTab(state.lastSocialTab === "calls" ? "calls" : "friends");
-  });
-  $("nav-btn-rooms").addEventListener("click", () => setHomeTab("rooms"));
 
   // Add Friend Modal
   $("btn-close-add-friend").addEventListener("click", () => $("modal-add-friend").classList.add("hidden"));

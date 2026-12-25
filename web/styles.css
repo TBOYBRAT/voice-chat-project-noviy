@@ -474,6 +474,9 @@ input::placeholder { color: var(--text-dim); }
 .screen-tg {
   display: flex;
   justify-content: center;
+  height: 100dvh;
+  overflow: hidden;
+  padding-bottom: 0;
   background: #141414;
 }
 
@@ -490,11 +493,13 @@ input::placeholder { color: var(--text-dim); }
 }
 
 .tg-hub-shell {
-  height: 100dvh;
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
 }
 
 @media (max-width: 602px) {
+  .screen-tg { background: var(--bg); }
   .tg-app-shell { border-left: none; border-right: none; }
 }
 
@@ -678,18 +683,23 @@ input::placeholder { color: var(--text-dim); }
 .tg-hub-tabs {
   display: flex;
   align-items: stretch;
-  padding: 0 8px;
+  padding: 0;
 }
 
 .tg-hub-tab {
   flex: 1 1 0;
+  min-width: 0;
   min-height: 44px;
+  padding: 0 6px;
   border: none;
   background: transparent;
   color: #8A8A8A;
   font-family: var(--font-body);
   font-size: 0.9rem;
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   position: relative;
   cursor: pointer;
   transition: color 0.15s ease;
@@ -717,7 +727,7 @@ input::placeholder { color: var(--text-dim); }
 .tg-hub-scroll {
   display: flex;
   flex-direction: column;
-  padding-bottom: 20px;
+  padding-bottom: 12px;
   background: var(--bg);
 }
 
@@ -962,37 +972,25 @@ input::placeholder { color: var(--text-dim); }
 .tg-fab:active { transform: scale(0.93); }
 .tg-fab:disabled { opacity: 0.55; cursor: not-allowed; }
 
-/* Bottom Navigation Bar */
-.tg-bottom-nav {
+/* Seamless Solid-Background Brand Footer */
+.tg-hub-footer {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  background: #181818;
-  border-top: 1px solid #2A2A2A;
-  padding: 6px 8px max(8px, env(safe-area-inset-bottom));
-  z-index: 15;
+  justify-content: center;
+  background: var(--bg);
+  border-top: none;
+  padding: 8px 16px max(18px, env(safe-area-inset-bottom));
+  pointer-events: none;
+  user-select: none;
 }
 
-.tg-bottom-item {
-  flex: 1 1 50%;
-  border: none;
-  background: transparent;
-  color: #808080;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-height: 50px;
-  font-family: var(--font-body);
-  font-size: 0.74rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: color 0.14s ease;
-  -webkit-tap-highlight-color: transparent;
+.tg-hub-brand-icon {
+  display: block;
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
 }
-.tg-bottom-item.active { color: var(--accent); }
-.tg-bottom-item:active { opacity: 0.8; }
 
 /* Pills & Status Pill */
 .pill {
