@@ -351,7 +351,7 @@ export class WebRtcVoiceEngine {
     this.watchdogTimer = setInterval(() => {
       if (!this.initialized || this.isShuttingDown) return;
       this.runWatchdogTick();
-    }, 2500);
+    }, 1500);
   }
 
   runWatchdogTick() {
@@ -403,17 +403,17 @@ export class WebRtcVoiceEngine {
         let canTriggerFallback = false;
         if (!this.hideIp && this.isTurnConfigured && !meta.useTurn && hasRemoteSdp) {
           if (!meta.polite) {
-            canTriggerFallback = sdpCheckingMs >= 6500;
+            canTriggerFallback = sdpCheckingMs >= 2500;
           } else if (!remoteHasRelay) {
-            canTriggerFallback = sdpCheckingMs >= 13000;
+            canTriggerFallback = sdpCheckingMs >= 5500;
           } else {
-            // Remote already offered relay candidates: let srv(h-r)/srv(s-r) connect
+            // Remote already offered relay candidates: let srv(h-r)/srv(s-r) connect first
             // without a premature double TURN restart on the polite side.
             const relayWaitBase = meta.remoteRelayAt || sdpAnchor;
-            canTriggerFallback = now - relayWaitBase >= 20000;
+            canTriggerFallback = now - relayWaitBase >= 10000;
           }
         }
-        if (canTriggerFallback && now - meta.lastRestartAt >= 6000) {
+        if (canTriggerFallback && now - meta.lastRestartAt >= 2500) {
           healthChanged = true;
           const fb = this.enableTurnFallbackForPeer(remoteUid);
           this.restartPeerConnection(remoteUid, {
@@ -1088,7 +1088,7 @@ export class WebRtcVoiceEngine {
     if (!meta.polite) return true;
     const remoteHasRelay = Boolean(meta.remoteIce?.relay > 0 || meta.remoteRelayAt > 0);
     if (!remoteHasRelay) return true;
-    return meta.remoteRelayAt > 0 && now - meta.remoteRelayAt >= 8000;
+    return meta.remoteRelayAt > 0 && now - meta.remoteRelayAt >= 4000;
   }
 
   recordCandidateMeta(meta, side, candidateStr) {
@@ -1865,7 +1865,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v31 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v34 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

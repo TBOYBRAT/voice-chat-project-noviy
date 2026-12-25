@@ -183,11 +183,11 @@ export class VoiceEffectsProcessor {
     const monitorGain = ctx.createGain();
     monitorGain.gain.value = this.monitorEnabled && !this.isMuted ? 0.65 : 0;
 
-    // Gentle safety limiter so effects never clip harshly
+    // Safety limiter so effects never clip or jump wildly in loudness
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -8;
-    limiter.knee.value = 12;
-    limiter.ratio.value = 8;
+    limiter.threshold.value = -10;
+    limiter.knee.value = 10;
+    limiter.ratio.value = 10;
     limiter.attack.value = 0.004;
     limiter.release.value = 0.08;
 
@@ -209,26 +209,38 @@ export class VoiceEffectsProcessor {
 
     switch (this.currentEffect) {
       case "deep": {
-        const shifter = createPitchShifter(ctx, 0.7, 0.085);
+        const shifter = createPitchShifter(ctx, 0.82, 0.062);
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = 85;
+
         const lowShelf = ctx.createBiquadFilter();
         lowShelf.type = "lowshelf";
-        lowShelf.frequency.value = 260;
-        lowShelf.gain.value = 6;
+        lowShelf.frequency.value = 190;
+        lowShelf.gain.value = 3.5;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = "peaking";
+        presence.frequency.value = 2200;
+        presence.Q.value = 1.0;
+        presence.gain.value = 4;
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 3400;
+        lp.frequency.value = 5200;
 
         const boost = ctx.createGain();
-        boost.gain.value = 1.25;
+        boost.gain.value = 1.05;
 
-        source.connect(shifter.input);
+        source.connect(hp);
+        hp.connect(shifter.input);
         shifter.output.connect(lowShelf);
-        lowShelf.connect(lp);
+        lowShelf.connect(presence);
+        presence.connect(lp);
         lp.connect(boost);
         connectToOut(boost);
 
-        nodes.push(lowShelf, lp, boost);
+        nodes.push(hp, lowShelf, presence, lp, boost);
         cleanups.push(shifter.stop);
         break;
       }
@@ -308,35 +320,36 @@ export class VoiceEffectsProcessor {
       case "radio": {
         const hp = ctx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = 520;
+        hp.frequency.value = 460;
         hp.Q.value = 0.8;
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 2650;
-        lp.Q.value = 0.9;
+        lp.frequency.value = 2750;
+        lp.Q.value = 0.85;
 
         const mid = ctx.createBiquadFilter();
         mid.type = "peaking";
-        mid.frequency.value = 1350;
-        mid.Q.value = 1.6;
-        mid.gain.value = 7;
+        mid.frequency.value = 1450;
+        mid.Q.value = 1.2;
+        mid.gain.value = 3.5;
 
         const shaper = ctx.createWaveShaper();
-        shaper.curve = createDistortionCurve(14);
+        shaper.curve = createDistortionCurve(5);
         shaper.oversample = "2x";
 
-        const boost = ctx.createGain();
-        boost.gain.value = 1.05;
+        // Compensate for WaveShaper small-signal gain so radio matches normal speech loudness
+        const levelTrim = ctx.createGain();
+        levelTrim.gain.value = 0.34;
 
         source.connect(hp);
         hp.connect(lp);
         lp.connect(mid);
         mid.connect(shaper);
-        shaper.connect(boost);
-        connectToOut(boost);
+        shaper.connect(levelTrim);
+        connectToOut(levelTrim);
 
-        nodes.push(hp, lp, mid, shaper, boost);
+        nodes.push(hp, lp, mid, shaper, levelTrim);
         break;
       }
 

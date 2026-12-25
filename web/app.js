@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=33";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=33";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=34";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=34";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -50,7 +50,7 @@ import {
   declineRoomInvite,
   updateMyPresence,
   markMyPresenceOffline,
-} from "./friends.js?v=33";
+} from "./friends.js?v=34";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -484,11 +484,10 @@ function init() {
   }
 
   state.turnConfig = cfg.turn || {};
+  state.hideIp = false;
   try {
-    state.hideIp = localStorage.getItem("voice_room_hide_ip_v1") === "1";
-  } catch (_) {
-    state.hideIp = false;
-  }
+    localStorage.removeItem("voice_room_hide_ip_v1");
+  } catch (_) {}
 
   // Redirect .web.app -> .firebaseapp.com so auth stays same-origin and matches OAuth redirect URI
   const currentHost = window.location.hostname.toLowerCase();
@@ -1839,12 +1838,10 @@ function trackSentInvite(roomCode, friendUid, friendName, inviteId) {
         }
       }
     },
-    (err) => {
-      console.warn("trackSentInvite listener error:", err?.code || err?.message);
-      if (err?.code === "permission-denied" && !state.rulesWarnedOnce) {
-        state.rulesWarnedOnce = true;
-        showToast("Обновите firestore.rules в Firebase Console для уведомлений об отказе", 5200);
-      }
+    () => {
+      // Expected when the invite doc is deleted right after the friend accepts or caller leaves
+      clearSentInviteEntry(entry);
+      state.sentInvites = state.sentInvites.filter((e) => e !== entry);
     }
   );
 }
@@ -3489,10 +3486,6 @@ function wireEvents() {
   };
   $("btn-audio-settings").addEventListener("click", () => {
     state.voiceEngine?.unlockAudio();
-    const hideIpEl = $("toggle-hide-ip");
-    if (hideIpEl) {
-      hideIpEl.checked = Boolean(state.hideIp && state.voiceEngine?.isTurnConfigured);
-    }
     updateAudioHealthUI();
     renderAudioDevicesUI();
     const dbg = $("audio-debug-line");
@@ -3510,26 +3503,6 @@ function wireEvents() {
       }
       refreshAudioRouteUI();
     }, 2000);
-  });
-  $("toggle-hide-ip")?.addEventListener("change", (e) => {
-    const wantsHide = Boolean(e.target.checked);
-    if (wantsHide && !state.voiceEngine?.isTurnConfigured) {
-      e.target.checked = false;
-      state.hideIp = false;
-      showToast("Сервер связи не настроен");
-      return;
-    }
-    state.hideIp = wantsHide;
-    try {
-      localStorage.setItem("voice_room_hide_ip_v1", wantsHide ? "1" : "0");
-    } catch (_) {}
-    state.voiceEngine?.setHideIp(wantsHide);
-    refreshAudioRouteUI();
-    showToast(
-      wantsHide
-        ? "Обработка через сервер включена"
-        : "Обычный режим связи"
-    );
   });
   $("btn-close-audio").addEventListener("click", () => {
     stopRoutePoll();

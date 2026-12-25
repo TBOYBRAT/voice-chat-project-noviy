@@ -1508,28 +1508,6 @@ input::placeholder { color: var(--text-dim); }
   color: #FFFFFF;
 }
 
-.audio-compact-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  cursor: pointer;
-}
-.audio-compact-copy {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-.audio-compact-title {
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-
 .audio-auto-note {
   margin: 0;
   font-size: 0.72rem;
