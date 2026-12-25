@@ -1044,7 +1044,7 @@ input::placeholder { color: var(--text-dim); }
 }
 
 .room-topbar {
-  padding: 6px 12px;
+  padding: 6px 10px 6px 14px;
   min-height: 46px;
 }
 
@@ -1096,6 +1096,10 @@ input::placeholder { color: var(--text-dim); }
 .tg-tab {
   flex: 1 1 50%;
   min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
   border: none;
   background: transparent;
   color: var(--text-muted);

@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=44" />
+  <link rel="stylesheet" href="./styles.css?v=45" />
 </head>
 <body>
   <div class="backdrop" aria-hidden="true"></div>
@@ -314,12 +314,11 @@
       <header class="tg-topbar room-topbar">
         <div class="room-title-wrap">
           <div class="room-title-line">
-            <span id="room-count-pill" class="pill pill-accent">1/10</span>
-            <span id="room-fx-pill" class="pill pill-mint hidden">Обычный</span>
             <div class="status-pill room-status-inline" id="room-status-pill">
               <span class="status-dot dot-amber" id="room-status-dot" aria-hidden="true"></span>
               <span id="room-status-text" class="ellipsis">Подключение…</span>
             </div>
+            <span id="room-fx-pill" class="pill pill-mint hidden">Обычный</span>
           </div>
         </div>
         <button id="btn-open-invite" class="icon-btn icon-btn-accent invite-header-btn" type="button" title="Пригласить" aria-label="Пригласить">
@@ -347,7 +346,8 @@
         <!-- Telegram-style Tabs -->
         <div class="tg-tabs" role="tablist" aria-label="Разделы звонка">
           <button id="tab-participants" class="tg-tab active" type="button" role="tab" aria-selected="true">
-            <span id="tab-participants-label">Участники (1)</span>
+            <span id="tab-participants-label">Участники</span>
+            <span id="room-count-pill" class="pill pill-accent">1/10</span>
           </button>
           <button id="tab-chat" class="tg-tab" type="button" role="tab" aria-selected="false">
             <span>Чат</span>
@@ -631,6 +631,6 @@
   </div>
 
   <script src="./config.js"></script>
-  <script type="module" src="./app.js?v=44"></script>
+  <script type="module" src="./app.js?v=45"></script>
 </body>
 </html>

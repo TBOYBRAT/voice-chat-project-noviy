@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=44";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=44";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=45";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=45";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=44";
+} from "./friends.js?v=45";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -2200,6 +2200,10 @@ function enterRoomScreen(roomCode, engine) {
   updateVoiceEffectUI();
   updateAudioHealthUI();
   updateAudioSettingsButtonUI();
+  const countPill = $("room-count-pill");
+  if (countPill) countPill.textContent = `1/${MAX_ROOM_PARTICIPANTS}`;
+  const tabLabel = $("tab-participants-label");
+  if (tabLabel) tabLabel.textContent = "Участники";
   setActiveTab("participants");
 
   showScreen("room");
@@ -2262,9 +2266,10 @@ function startRoomListeners(roomCode) {
         }
         const peerUids = list.map((p) => p.userId).filter((u) => u && u !== uid);
         state.voiceEngine?.syncPeers(peerUids);
-        $("room-count-pill").textContent = `${list.length}/${MAX_ROOM_PARTICIPANTS}`;
+        const countPill = $("room-count-pill");
+        if (countPill) countPill.textContent = `${Math.max(1, list.length)}/${MAX_ROOM_PARTICIPANTS}`;
         const tabLabel = $("tab-participants-label");
-        if (tabLabel) tabLabel.textContent = `Участники (${Math.max(1, list.length)})`;
+        if (tabLabel) tabLabel.textContent = "Участники";
         renderParticipants();
         checkPendingInvitesOffline();
         if (!$("modal-invite-friends").classList.contains("hidden")) {
