@@ -324,7 +324,8 @@ export async function declineRoomInvite(db, myUid, inviteId) {
       status: "declined",
       respondedAt: serverTimestamp(),
     });
-  } catch (_) {
+  } catch (err) {
+    console.warn("declineRoomInvite update failed (check firestore.rules):", err?.code || err?.message);
     // Fallback if updated Firestore rules haven't been deployed yet
     await deleteDoc(inviteRef).catch(() => {});
   }

@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=32";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=32";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=33";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=33";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -50,7 +50,7 @@ import {
   declineRoomInvite,
   updateMyPresence,
   markMyPresenceOffline,
-} from "./friends.js?v=32";
+} from "./friends.js?v=33";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -1812,13 +1812,16 @@ function trackSentInvite(roomCode, friendUid, friendName, inviteId) {
   }
 
   const inviteRef = doc(state.db, "users", friendUid, "invites", inviteId);
+  let notifiedDecline = false;
+  state.sentInvites.push(entry);
   entry.unsub = onSnapshot(
     inviteRef,
     (snap) => {
       if (state.roomCode !== roomCode) return;
       if (!snap.exists()) return;
       const data = snap.data();
-      if (data?.status === "declined") {
+      if (data?.status === "declined" && !notifiedDecline) {
+        notifiedDecline = true;
         removeSentInviteByFriend(friendUid);
         state.invitedRecently.delete(friendUid);
         deleteDoc(inviteRef).catch(() => {});
@@ -1836,12 +1839,14 @@ function trackSentInvite(roomCode, friendUid, friendName, inviteId) {
         }
       }
     },
-    () => {
-      // Ignore permission-denied if updated Firestore rules haven't been deployed yet
+    (err) => {
+      console.warn("trackSentInvite listener error:", err?.code || err?.message);
+      if (err?.code === "permission-denied" && !state.rulesWarnedOnce) {
+        state.rulesWarnedOnce = true;
+        showToast("Обновите firestore.rules в Firebase Console для уведомлений об отказе", 5200);
+      }
     }
   );
-
-  state.sentInvites.push(entry);
 }
 
 function checkPendingInvitesOffline() {
@@ -1855,6 +1860,7 @@ function checkPendingInvitesOffline() {
     }
     if (memberSet.has(entry.friendUid)) {
       clearSentInviteEntry(entry);
+      state.invitedRecently.delete(entry.friendUid);
       continue;
     }
     const presence = getFriendPresence({ uid: entry.friendUid, displayName: entry.friendName });
@@ -2228,6 +2234,10 @@ function startRoomListeners(roomCode) {
           return (a.joinedAt?.toMillis?.() || 0) - (b.joinedAt?.toMillis?.() || 0);
         });
         state.participants = list;
+        // Clear invitedRecently for anyone currently in the room so they can be re-invited if they leave later
+        for (const p of list) {
+          if (p.userId) state.invitedRecently.delete(p.userId);
+        }
         const peerUids = list.map((p) => p.userId).filter((u) => u && u !== uid);
         state.voiceEngine?.syncPeers(peerUids);
         $("room-count-pill").textContent = `${list.length}/${MAX_ROOM_PARTICIPANTS}`;
