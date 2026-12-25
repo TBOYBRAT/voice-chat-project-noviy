@@ -110,6 +110,7 @@ export class WebRtcVoiceEngine {
     this.deviceChangeTimer = null;
     this.knownHeadsetInputIds = new Set();
     this.signalQueues = new Map();
+    this.mediaSessionActive = false;
     this.boundDeviceChange = () => this.handleDeviceChange();
   }
 
@@ -145,7 +146,6 @@ export class WebRtcVoiceEngine {
         pc.setConfiguration({
           iceServers: this.buildIceServers(true),
           iceTransportPolicy: this.hideIp ? "relay" : "all",
-          iceCandidatePoolSize: 0,
         });
         return { enabled: true, needsRecreate: false };
       } catch (err) {
@@ -191,10 +191,10 @@ export class WebRtcVoiceEngine {
     );
   }
 
-  // --- MEDIA SESSION (lightweight metadata only; no hijacked WAV audio focus) ---
+  // --- MEDIA SESSION (delayed until a peer actually connects so audio mode is untouched during handshake) ---
   setupMediaSession() {
     try {
-      if (!("mediaSession" in navigator)) return;
+      if (this.mediaSessionActive || !("mediaSession" in navigator)) return;
       if (typeof MediaMetadata === "function") {
         navigator.mediaSession.metadata = new MediaMetadata({
           title: this.roomCode ? `Комната ${this.roomCode}` : "Голосовая комната",
@@ -207,12 +207,14 @@ export class WebRtcVoiceEngine {
           this.unlockAudio();
         });
       }
+      this.mediaSessionActive = true;
     } catch (_) {
       // ignore unsupported MediaSession quirks
     }
   }
 
   clearMediaSession() {
+    this.mediaSessionActive = false;
     try {
       if (!("mediaSession" in navigator)) return;
       if (typeof navigator.mediaSession.setActionHandler === "function") {
@@ -248,7 +250,9 @@ export class WebRtcVoiceEngine {
             this.audioCtx.resume().catch(() => {});
           }
         });
-        this.applySinkIdToAudioContext(this.selectedOutputId);
+        if (this.selectedOutputId) {
+          this.applySinkIdToAudioContext(this.selectedOutputId);
+        }
       }
       this.voiceEffects.setAudioContext(this.audioCtx);
       if (this.audioCtx.state === "suspended" || this.audioCtx.state === "interrupted") {
@@ -281,7 +285,9 @@ export class WebRtcVoiceEngine {
         }
       }
       el.volume = this.getParticipantVolume(remoteUid);
-      this.applySinkIdToElement(el, this.selectedOutputId);
+      if (this.selectedOutputId) {
+        this.applySinkIdToElement(el, this.selectedOutputId);
+      }
 
       if (forceRebind || el.paused || el.readyState === 0) {
         const p = el.play();
@@ -314,7 +320,6 @@ export class WebRtcVoiceEngine {
     this.ensureAudioContext();
     this.initialized = true;
     this.setMuted(!this.hasMicPermission);
-    this.setupMediaSession();
 
     const initialDevices = await this.listAudioDevices();
     this.knownHeadsetInputIds = new Set(
@@ -378,14 +383,18 @@ export class WebRtcVoiceEngine {
       if (ice === "checking") {
         if (!meta.checkingSince) meta.checkingSince = now;
         const checkingMs = now - meta.checkingSince;
-        // Give direct P2P (STUN/mDNS) a full 7.5s on the leader before touching TURN quota.
-        // Polite peer waits 14s as a safety net only if the leader never recovered.
+        // Anchor TURN fallback strictly after remoteDescription (SDP) is received so Firestore
+        // delivery latency never triggers TURN prematurely.
+        const hasRemoteSdp = Boolean(pc.remoteDescription);
+        const sdpAnchor = meta.remoteDescAt ? Math.max(meta.checkingSince, meta.remoteDescAt) : meta.checkingSince;
+        const sdpCheckingMs = hasRemoteSdp ? now - sdpAnchor : 0;
         const fallbackThreshold = meta.polite ? 14000 : 7500;
         if (
           !this.hideIp &&
           this.isTurnConfigured &&
           !meta.useTurn &&
-          checkingMs >= fallbackThreshold &&
+          hasRemoteSdp &&
+          sdpCheckingMs >= fallbackThreshold &&
           now - meta.lastRestartAt >= 6000
         ) {
           healthChanged = true;
@@ -469,9 +478,11 @@ export class WebRtcVoiceEngine {
         } catch (_) {}
       }
 
-      // 2. Keep media session & silent keepalive active
+      // 2. Activate MediaSession only once a peer is actually connected
       this.ensureKeepAlivePlaying();
-      this.setupMediaSession();
+      if (this.getPeerHealthSummary().connected > 0) {
+        this.setupMediaSession();
+      }
 
       // 3. Verify local mic track (if it died during screen lock or BT disconnect, re-acquire)
       if (
@@ -502,14 +513,16 @@ export class WebRtcVoiceEngine {
         const meta = this.getOrCreatePeerMeta(remoteUid);
         const ice = pc.iceConnectionState;
         const conn = pc.connectionState;
+        const inInitialHandshake = !forceIceRestart && (ice === "new" || ice === "checking");
         const broken =
           forceIceRestart ||
-          ice === "failed" ||
-          conn === "failed" ||
-          conn === "closed" ||
-          ((ice === "disconnected" || conn === "disconnected") &&
-            meta.disconnectedAt > 0 &&
-            now - meta.disconnectedAt >= 5000);
+          (!inInitialHandshake &&
+            (ice === "failed" ||
+              conn === "failed" ||
+              conn === "closed" ||
+              ((ice === "disconnected" || conn === "disconnected") &&
+                meta.disconnectedAt > 0 &&
+                now - meta.disconnectedAt >= 5000)));
 
         if (broken && (forceIceRestart || now - meta.lastRestartAt >= 8000)) {
           let forceRecreate = false;
@@ -609,12 +622,14 @@ export class WebRtcVoiceEngine {
       const info = await this.listAudioDevices();
 
       // If preferred output was unplugged, smoothly return to system default
+      let outputResetToDefault = false;
       if (
         this.selectedOutputId &&
         info.outputs.length > 0 &&
         !info.outputs.some((d) => d.deviceId === this.selectedOutputId)
       ) {
         this.selectedOutputId = "";
+        outputResetToDefault = true;
         saveDevicePrefs(this.selectedInputId, this.selectedOutputId);
         this.onNotice?.("Наушники отключены — звук переведён на устройство по умолчанию");
       }
@@ -665,16 +680,19 @@ export class WebRtcVoiceEngine {
         if (ok) this.setMuted(wasMuted);
       }
 
-      // Re-apply output sink gently without pausing/wiping active streams
-      await this.applySinkIdToAll(this.selectedOutputId);
+      // Re-apply output sink only when explicitly selected or reset from an unplugged device
+      if (this.selectedOutputId || outputResetToDefault) {
+        await this.applySinkIdToAll(this.selectedOutputId, { force: outputResetToDefault });
+      }
       await this.refreshRemotePlayback(false);
       this.onDevicesChanged?.(info);
     }, 500);
   }
 
-  async applySinkIdToElement(el, sinkId) {
+  async applySinkIdToElement(el, sinkId, { force = false } = {}) {
     if (!el || !this.isOutputSelectionSupported) return false;
     const target = sinkId || "";
+    if (!force && !target) return true;
     if (typeof el.sinkId === "string" && el.sinkId === target) return true;
     try {
       await el.setSinkId(target);
@@ -685,22 +703,24 @@ export class WebRtcVoiceEngine {
     }
   }
 
-  async applySinkIdToAudioContext(sinkId) {
+  async applySinkIdToAudioContext(sinkId, { force = false } = {}) {
     if (!this.audioCtx || !this.isAudioCtxSinkSupported) return false;
+    const target = sinkId || "";
+    if (!force && !target) return true;
     try {
-      await this.audioCtx.setSinkId(sinkId || "");
+      await this.audioCtx.setSinkId(target);
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  async applySinkIdToAll(sinkId) {
+  async applySinkIdToAll(sinkId, { force = false } = {}) {
     const tasks = [];
     for (const el of this.remoteAudioElements.values()) {
-      tasks.push(this.applySinkIdToElement(el, sinkId));
+      tasks.push(this.applySinkIdToElement(el, sinkId, { force }));
     }
-    tasks.push(this.applySinkIdToAudioContext(sinkId));
+    tasks.push(this.applySinkIdToAudioContext(sinkId, { force }));
     const results = await Promise.all(tasks);
     return results.some(Boolean);
   }
@@ -714,10 +734,10 @@ export class WebRtcVoiceEngine {
     }
     let ok = true;
     for (const el of this.remoteAudioElements.values()) {
-      const applied = await this.applySinkIdToElement(el, this.selectedOutputId);
+      const applied = await this.applySinkIdToElement(el, this.selectedOutputId, { force: true });
       if (!applied) ok = false;
     }
-    await this.applySinkIdToAudioContext(this.selectedOutputId);
+    await this.applySinkIdToAudioContext(this.selectedOutputId, { force: true });
     await this.refreshRemotePlayback(false);
     this.notifyDevicesChanged();
     return ok;
@@ -989,7 +1009,6 @@ export class WebRtcVoiceEngine {
     const servers = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
-      { urls: "stun:stun.cloudflare.com:3478" },
     ];
     if (useTurn && this.isTurnConfigured) {
       const urls = this.normalizedTurnUrls;
@@ -1014,6 +1033,7 @@ export class WebRtcVoiceEngine {
         disconnectedAt: 0,
         lastRestartAt: 0,
         checkingSince: 0,
+        remoteDescAt: 0,
         iceHintShown: false,
         localIce: { host: 0, srflx: 0, relay: 0 },
         remoteIce: { host: 0, srflx: 0, relay: 0 },
@@ -1092,6 +1112,7 @@ export class WebRtcVoiceEngine {
     meta.createdAt = Date.now();
     meta.disconnectedAt = 0;
     meta.checkingSince = 0;
+    meta.remoteDescAt = 0;
     meta.iceHintShown = false;
     meta.localIce = { host: 0, srflx: 0, relay: 0 };
     meta.remoteIce = { host: 0, srflx: 0, relay: 0 };
@@ -1102,12 +1123,14 @@ export class WebRtcVoiceEngine {
     meta.ignoreOffer = false;
 
     const useTurn = Boolean(this.hideIp || meta.useTurn);
-    const pc = new RTCPeerConnection({
+    const rtcCfg = {
       iceServers: this.buildIceServers(useTurn),
-      iceTransportPolicy: this.effectiveIceTransportPolicy,
-      iceCandidatePoolSize: 0,
       sdpSemantics: "unified-plan",
-    });
+    };
+    if (this.hideIp && this.isTurnConfigured) {
+      rtcCfg.iceTransportPolicy = "relay";
+    }
+    const pc = new RTCPeerConnection(rtcCfg);
 
     pc.onicecandidateerror = (event) => {
       if (event?.errorCode) {
@@ -1159,6 +1182,7 @@ export class WebRtcVoiceEngine {
         meta.checkingSince = 0;
         meta.iceHintShown = false;
         meta.iceErr = "";
+        this.setupMediaSession();
         this.refreshRemotePlayback(false);
       } else {
         meta.checkingSince = 0;
@@ -1186,6 +1210,7 @@ export class WebRtcVoiceEngine {
         }
       } else if (s === "connected") {
         meta.disconnectedAt = 0;
+        this.setupMediaSession();
         this.refreshRemotePlayback(false);
       }
       this.emitPeerHealth();
@@ -1275,7 +1300,9 @@ export class WebRtcVoiceEngine {
       } catch (_) {}
     }
     el.volume = this.getParticipantVolume(remoteUid);
-    this.applySinkIdToElement(el, this.selectedOutputId);
+    if (this.selectedOutputId) {
+      this.applySinkIdToElement(el, this.selectedOutputId);
+    }
 
     const playPromise = el.play();
     if (playPromise && typeof playPromise.catch === "function") {
@@ -1374,6 +1401,7 @@ export class WebRtcVoiceEngine {
           await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
         }
         await pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: signal.sdp }));
+        if (!meta.remoteDescAt) meta.remoteDescAt = Date.now();
         meta.ignoreOffer = false;
         await this.flushPendingIce(remoteUid, pc);
         await this.createAndSendAnswer(remoteUid, pc);
@@ -1390,6 +1418,7 @@ export class WebRtcVoiceEngine {
       const meta = this.getOrCreatePeerMeta(remoteUid);
       try {
         await pc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: signal.sdp }));
+        if (!meta.remoteDescAt) meta.remoteDescAt = Date.now();
         meta.ignoreOffer = false;
         await this.flushPendingIce(remoteUid, pc);
       } catch (err) {
@@ -1626,7 +1655,7 @@ export class WebRtcVoiceEngine {
       if (firstMeta.useTurn && !this.hideIp) iceDiag += " fb:1";
       if (firstMeta.iceErr) iceDiag += ` ie:${firstMeta.iceErr}`;
     }
-    const base = `v29 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}`;
+    const base = `v30 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
