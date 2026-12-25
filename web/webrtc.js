@@ -135,9 +135,9 @@ export class WebRtcVoiceEngine {
   }
 
   enableTurnFallbackForPeer(remoteUid) {
-    if (!this.isTurnConfigured) return false;
+    if (!this.isTurnConfigured) return { enabled: false, needsRecreate: false };
     const meta = this.getOrCreatePeerMeta(remoteUid);
-    if (meta.useTurn) return false;
+    if (meta.useTurn) return { enabled: false, needsRecreate: false };
     meta.useTurn = true;
     const pc = this.peerConnections.get(remoteUid);
     if (pc && pc.connectionState !== "closed" && typeof pc.setConfiguration === "function") {
@@ -145,12 +145,15 @@ export class WebRtcVoiceEngine {
         pc.setConfiguration({
           iceServers: this.buildIceServers(true),
           iceTransportPolicy: this.hideIp ? "relay" : "all",
+          iceCandidatePoolSize: 0,
         });
-      } catch (_) {
-        // Fallback: restartPeerConnection will rebuild if needed
+        return { enabled: true, needsRecreate: false };
+      } catch (err) {
+        this.lastError = `cfg:${err?.name || "err"}`;
+        return { enabled: true, needsRecreate: true };
       }
     }
-    return true;
+    return { enabled: true, needsRecreate: true };
   }
 
   setHideIp(enabled) {
@@ -326,7 +329,7 @@ export class WebRtcVoiceEngine {
     this.watchdogTimer = setInterval(() => {
       if (!this.initialized || this.isShuttingDown) return;
       this.runWatchdogTick();
-    }, 4000);
+    }, 2500);
   }
 
   runWatchdogTick() {
@@ -369,17 +372,20 @@ export class WebRtcVoiceEngine {
       if (ice === "checking") {
         if (!meta.checkingSince) meta.checkingSince = now;
         const checkingMs = now - meta.checkingSince;
-        const fallbackThreshold = meta.polite ? 6500 : 5000;
+        const fallbackThreshold = meta.polite ? 6000 : 4500;
         if (
           !this.hideIp &&
           this.isTurnConfigured &&
           !meta.useTurn &&
           checkingMs >= fallbackThreshold &&
-          now - meta.lastRestartAt >= 5000
+          now - meta.lastRestartAt >= 4500
         ) {
           healthChanged = true;
-          this.enableTurnFallbackForPeer(remoteUid);
-          this.restartPeerConnection(remoteUid, { iceRestart: true });
+          const fb = this.enableTurnFallbackForPeer(remoteUid);
+          this.restartPeerConnection(remoteUid, {
+            iceRestart: true,
+            forceRecreate: fb.needsRecreate,
+          });
           continue;
         }
         if (!meta.iceHintShown && checkingMs >= 10000) {
@@ -418,10 +424,11 @@ export class WebRtcVoiceEngine {
       if (isFailed || tooLongDisconnected) {
         healthChanged = true;
         if (now - meta.lastRestartAt >= 8000) {
+          let needsRecreate = false;
           if (!this.hideIp && this.isTurnConfigured && !meta.useTurn) {
-            this.enableTurnFallbackForPeer(remoteUid);
+            needsRecreate = this.enableTurnFallbackForPeer(remoteUid).needsRecreate;
           }
-          this.restartPeerConnection(remoteUid, { iceRestart: true });
+          this.restartPeerConnection(remoteUid, { iceRestart: true, forceRecreate: needsRecreate });
         }
       } else if (stuckWaitingOffer) {
         healthChanged = true;
@@ -1072,7 +1079,7 @@ export class WebRtcVoiceEngine {
     const pc = new RTCPeerConnection({
       iceServers: this.buildIceServers(useTurn),
       iceTransportPolicy: this.effectiveIceTransportPolicy,
-      iceCandidatePoolSize: 2,
+      iceCandidatePoolSize: 0,
       sdpSemantics: "unified-plan",
     });
 
@@ -1106,10 +1113,11 @@ export class WebRtcVoiceEngine {
         if (!meta.checkingSince) meta.checkingSince = Date.now();
       } else if (s === "failed") {
         meta.checkingSince = 0;
+        let needsRecreate = false;
         if (!this.hideIp && this.isTurnConfigured && !meta.useTurn) {
-          this.enableTurnFallbackForPeer(remoteUid);
+          needsRecreate = this.enableTurnFallbackForPeer(remoteUid).needsRecreate;
         }
-        this.restartPeerConnection(remoteUid, { iceRestart: true });
+        this.restartPeerConnection(remoteUid, { iceRestart: true, forceRecreate: needsRecreate });
       } else if (s === "connected" || s === "completed") {
         meta.disconnectedAt = 0;
         meta.checkingSince = 0;
@@ -1126,10 +1134,11 @@ export class WebRtcVoiceEngine {
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
       if (s === "failed") {
+        let needsRecreate = false;
         if (!this.hideIp && this.isTurnConfigured && !meta.useTurn) {
-          this.enableTurnFallbackForPeer(remoteUid);
+          needsRecreate = this.enableTurnFallbackForPeer(remoteUid).needsRecreate;
         }
-        this.restartPeerConnection(remoteUid, { iceRestart: true });
+        this.restartPeerConnection(remoteUid, { iceRestart: true, forceRecreate: needsRecreate });
       } else if (s === "connected") {
         meta.disconnectedAt = 0;
         this.refreshRemotePlayback(false);
@@ -1169,19 +1178,25 @@ export class WebRtcVoiceEngine {
     return pc;
   }
 
-  async restartPeerConnection(remoteUid, { iceRestart = true } = {}) {
+  async restartPeerConnection(remoteUid, { iceRestart = true, forceRecreate = false } = {}) {
     if (!this.initialized || this.isShuttingDown) return;
-    const meta = this.getOrCreatePeerMeta(remoteUid);
-    meta.lastRestartAt = Date.now();
+    const prevMeta = this.getOrCreatePeerMeta(remoteUid);
+    const keepUseTurn = Boolean(prevMeta.useTurn);
+    prevMeta.lastRestartAt = Date.now();
 
     let pc = this.peerConnections.get(remoteUid);
-    if (!pc || pc.connectionState === "closed" || pc.signalingState === "closed") {
+    const mustRecreate =
+      forceRecreate || !pc || pc.connectionState === "closed" || pc.signalingState === "closed";
+    if (mustRecreate) {
       this.closePeer(remoteUid);
+      const nextMeta = this.getOrCreatePeerMeta(remoteUid);
+      nextMeta.useTurn = keepUseTurn;
+      nextMeta.lastRestartAt = Date.now();
       pc = this.createPeerConnection(remoteUid);
     }
 
     if (pc.signalingState === "stable") {
-      await this.createAndSendOffer(remoteUid, pc, { iceRestart });
+      await this.createAndSendOffer(remoteUid, pc, { iceRestart: !mustRecreate && iceRestart });
     }
   }
 
@@ -1540,7 +1555,7 @@ export class WebRtcVoiceEngine {
         : this.lastRouteInfo?.mode === "connecting"
         ? "..."
         : "-";
-    const base = `v26 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}`;
+    const base = `v27 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
