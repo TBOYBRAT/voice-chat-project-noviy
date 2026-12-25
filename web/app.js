@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=46";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=46";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=47";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=47";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=46";
+} from "./friends.js?v=47";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -178,7 +178,7 @@ function peerBadge(participant, isSelf) {
   if (participant.audioState === "reconnecting") return { label: "Переподключение…", dot: "dot-amber", cls: "" };
   if (participant.audioState === "failed") return { label: "Нет связи", dot: "dot-rose", cls: "" };
   if (participant.audioState === "connected" || participant.audioState === "muted") {
-    return { label: isSelf ? "В эфире" : "Подключён", dot: "dot-mint", cls: "mint" };
+    return isSelf ? null : { label: "Подключён", dot: "dot-mint", cls: "mint" };
   }
   return { label: "Соединение…", dot: "dot-amber", cls: "" };
 }
@@ -2967,11 +2967,15 @@ function renderParticipants() {
       const badge = peerBadge(p, isSelf);
       const statusPill = card.querySelector(".status-pill");
       if (statusPill) {
-        statusPill.className = `status-pill${badge.cls ? ` ${badge.cls}` : ""}`;
-        const dot = statusPill.querySelector(".status-dot");
-        if (dot) dot.className = `status-dot ${badge.dot}`;
-        const statusText = statusPill.querySelector("span:last-child");
-        if (statusText) statusText.textContent = badge.label;
+        if (!badge) {
+          statusPill.className = "status-pill hidden";
+        } else {
+          statusPill.className = `status-pill${badge.cls ? ` ${badge.cls}` : ""}`;
+          const dot = statusPill.querySelector(".status-dot");
+          if (dot) dot.className = `status-dot ${badge.dot}`;
+          const statusText = statusPill.querySelector("span:last-child");
+          if (statusText) statusText.textContent = badge.label;
+        }
       }
       const isPeerMuted = Boolean(p.muted || p.audioState === "mic_denied");
       const micIndicator = card.querySelector(".participant-mic-icon");
@@ -3027,12 +3031,12 @@ function renderParticipants() {
 
     const badge = peerBadge(p, isSelf);
     const statusPill = document.createElement("div");
-    statusPill.className = `status-pill${badge.cls ? ` ${badge.cls}` : ""}`;
+    statusPill.className = badge ? `status-pill${badge.cls ? ` ${badge.cls}` : ""}` : "status-pill hidden";
     const dot = document.createElement("span");
-    dot.className = `status-dot ${badge.dot}`;
+    dot.className = `status-dot ${badge ? badge.dot : "dot-mint"}`;
     dot.setAttribute("aria-hidden", "true");
     const statusText = document.createElement("span");
-    statusText.textContent = badge.label;
+    statusText.textContent = badge ? badge.label : "";
     statusPill.appendChild(dot);
     statusPill.appendChild(statusText);
 
