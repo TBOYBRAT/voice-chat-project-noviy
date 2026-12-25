@@ -1096,9 +1096,13 @@ function recordCallHistoryEntry({ direction, label, durationSec = 0 }) {
 function formatCallDuration(sec) {
   const total = Math.max(0, Math.round(sec || 0));
   if (total < 60) return `${total} сек`;
+  if (total >= 3600) {
+    const hours = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    return `${hours} ч ${String(mins).padStart(2, "0")} мин`;
+  }
   const mins = Math.floor(total / 60);
-  const rem = total % 60;
-  return rem ? `${mins} мин ${rem} сек` : `${mins} мин`;
+  return `${mins} мин`;
 }
 
 function formatShortDate(ms) {
