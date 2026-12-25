@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=41";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=41";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=42";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=42";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -50,7 +50,7 @@ import {
   declineRoomInvite,
   updateMyPresence,
   markMyPresenceOffline,
-} from "./friends.js?v=41";
+} from "./friends.js?v=42";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -3355,6 +3355,7 @@ function wireEvents() {
   $("onboarding-form").addEventListener("submit", handleOnboardingSubmit);
 
   // Home Topbar, Search, Tabs, Bottom Nav & FAB
+  $("btn-open-profile-avatar")?.addEventListener("click", openEditProfileModal);
   $("btn-open-profile").addEventListener("click", openEditProfileModal);
   $("btn-copy-my-tag").addEventListener("click", () => {
     const tag = formatFullHandle(state.profile);

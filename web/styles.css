@@ -534,29 +534,56 @@ input::placeholder { color: var(--text-dim); }
   font-size: 1.05rem;
 }
 
-.tg-me-btn {
+.tg-me-group {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
   flex: 1 1 auto;
+}
+.tg-me-avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
   background: transparent;
-  padding: 2px 6px 2px 0;
-  border-radius: 12px;
-  color: var(--text);
-  text-align: left;
+  border-radius: 50%;
   cursor: pointer;
-  transition: background 0.14s ease;
+  flex: 0 0 auto;
+  transition: transform 0.12s ease, opacity 0.14s ease;
 }
-.tg-me-btn:hover { background: rgba(255, 255, 255, 0.05); }
+.tg-me-avatar-btn:hover { opacity: 0.92; }
+.tg-me-avatar-btn:active { transform: scale(0.96); }
 
 .tg-me-copy {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  align-items: flex-start;
+  gap: 2px;
   min-width: 0;
 }
+
+.tg-me-name-btn,
+.tg-me-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px 6px 2px 0;
+  margin: -1px 0;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+.tg-me-name-btn:hover,
+.tg-me-tag-btn:hover { background: rgba(255, 255, 255, 0.06); }
+.tg-me-name-btn:active,
+.tg-me-tag-btn:active { opacity: 0.78; }
 
 .tg-me-name {
   font-family: var(--font-display);
@@ -570,8 +597,20 @@ input::placeholder { color: var(--text-dim); }
 .tg-me-tag {
   font-size: 0.84rem;
   font-weight: 600;
-  color: #6F8CB8;
+  color: #FFFFFF;
   line-height: 1.2;
+}
+
+.tg-inline-icon {
+  flex: 0 0 auto;
+  display: block;
+}
+.tg-inline-pencil {
+  color: #FFFFFF;
+  opacity: 0.92;
+}
+.tg-inline-copy {
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .tg-topbar-actions {
