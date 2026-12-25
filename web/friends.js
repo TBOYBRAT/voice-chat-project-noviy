@@ -331,8 +331,21 @@ export async function declineRoomInvite(db, myUid, inviteId) {
   }
 }
 
-export function updateMyPresence(db, uid, activeRoomCode = "") {
+let offlineLockUntilHiddenEnds = false;
+
+export function clearOfflinePresenceLock() {
+  offlineLockUntilHiddenEnds = false;
+}
+
+export function updateMyPresence(db, uid, activeRoomCode = "", { allowWhenHidden = false } = {}) {
   if (!uid) return Promise.resolve();
+  if (!allowWhenHidden && offlineLockUntilHiddenEnds && typeof document !== "undefined" && document.visibilityState === "hidden") {
+    return Promise.resolve();
+  }
+  if (!allowWhenHidden && !activeRoomCode && typeof document !== "undefined" && document.visibilityState === "hidden") {
+    return markMyPresenceOffline(db, uid);
+  }
+  offlineLockUntilHiddenEnds = false;
   return updateDoc(doc(db, "users", uid), {
     activeRoomCode: activeRoomCode || "",
     lastSeenAt: serverTimestamp(),
@@ -342,9 +355,40 @@ export function updateMyPresence(db, uid, activeRoomCode = "") {
 
 export function markMyPresenceOffline(db, uid) {
   if (!uid) return Promise.resolve();
+  offlineLockUntilHiddenEnds = true;
   return updateDoc(doc(db, "users", uid), {
     activeRoomCode: "",
     lastSeenAt: Timestamp.fromMillis(1000),
     updatedAt: serverTimestamp(),
   }).catch(() => {});
 }
+
+export function markMyPresenceOfflineKeepalive({ projectId, databaseId, uid, idToken } = {}) {
+  if (!projectId || !databaseId || !uid || !idToken) return false;
+  if (typeof fetch !== "function") return false;
+  offlineLockUntilHiddenEnds = true;
+  try {
+    const url =
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}` +
+      `/databases/${encodeURIComponent(databaseId)}/documents/users/${encodeURIComponent(uid)}` +
+      `?updateMask.fieldPaths=activeRoomCode&updateMask.fieldPaths=lastSeenAt`;
+    fetch(url, {
+      method: "PATCH",
+      keepalive: true,
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        fields: {
+          activeRoomCode: { stringValue: "" },
+          lastSeenAt: { timestampValue: "1970-01-01T00:00:01Z" },
+        },
+      }),
+    }).catch(() => {});
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+

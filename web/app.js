@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=43";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=43";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=44";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=44";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -50,7 +50,9 @@ import {
   declineRoomInvite,
   updateMyPresence,
   markMyPresenceOffline,
-} from "./friends.js?v=43";
+  markMyPresenceOfflineKeepalive,
+  clearOfflinePresenceLock,
+} from "./friends.js?v=44";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -292,7 +294,11 @@ function mapFirestoreError(err) {
 function getFriendPresence(friendRecord) {
   const live = state.friendProfiles.get(friendRecord.uid) || {};
   const lastSeenMs = getTimestampMs(live.lastSeenAt);
-  const fresh = lastSeenMs > 0 && Date.now() - lastSeenMs <= ONLINE_THRESHOLD_MS;
+  const meta = state.friendPresenceMeta.get(friendRecord.uid);
+  const explicitlyOffline = lastSeenMs > 0 && lastSeenMs <= 1000;
+  const serverFresh = lastSeenMs > 1000 && Date.now() - lastSeenMs <= ONLINE_THRESHOLD_MS;
+  const localFresh = !meta || Date.now() - meta.seenLocalAt <= ONLINE_THRESHOLD_MS + 5_000;
+  const fresh = !explicitlyOffline && serverFresh && localFresh;
   const activeRoomCode = typeof live.activeRoomCode === "string" ? live.activeRoomCode.trim() : "";
   const inRoom = fresh && isValidRoomCode(activeRoomCode);
   return {
@@ -332,6 +338,7 @@ const state = {
   friendProfileUnsubs: new Map(),
   friends: [],
   friendProfiles: new Map(),
+  friendPresenceMeta: new Map(),
   friendRequests: [],
   invites: [],
   invitedRecently: new Set(),
@@ -339,6 +346,10 @@ const state = {
   roomJoinedAtMs: 0,
   pendingRemoveFriend: null,
   handledSignalIds: new Set(),
+  firebaseProjectId: "",
+  firestoreDatabaseId: "",
+  cachedIdToken: "",
+  cachedIdTokenAt: 0,
   heartbeatTimer: null,
   homePresenceTimer: null,
   presenceRenderTimer: null,
@@ -505,6 +516,8 @@ function init() {
     persistence: [browserLocalPersistence, indexedDBLocalPersistence, inMemoryPersistence],
     popupRedirectResolver: browserPopupRedirectResolver,
   });
+  state.firebaseProjectId = String(cfg.firebase.projectId || "");
+  state.firestoreDatabaseId = String(cfg.databaseId || "");
   state.db = getFirestore(state.app, cfg.databaseId);
 
   const sameOriginNow = isSameOriginAuthDomain();
@@ -533,9 +546,12 @@ function init() {
       cleanupRoomLocalOnly();
       stopHomeSocialListeners();
       state.profile = null;
+      state.cachedIdToken = "";
+      state.cachedIdTokenAt = 0;
       showScreen("auth");
       return;
     }
+    refreshCachedIdToken(user);
 
     try {
       const profile = await loadUserProfile(state.db, user.uid);
@@ -878,6 +894,7 @@ function startHomeSocialListeners() {
             try { unsub(); } catch (_) {}
             state.friendProfileUnsubs.delete(fUid);
             state.friendProfiles.delete(fUid);
+            state.friendPresenceMeta.delete(fUid);
           }
         }
         for (const friend of list) {
@@ -886,9 +903,21 @@ function startHomeSocialListeners() {
               doc(state.db, "users", friend.uid),
               (pSnap) => {
                 if (pSnap.exists()) {
-                  state.friendProfiles.set(friend.uid, pSnap.data());
+                  const data = pSnap.data();
+                  const nextMs = getTimestampMs(data.lastSeenAt);
+                  const prevMeta = state.friendPresenceMeta.get(friend.uid);
+                  if (nextMs <= 1000) {
+                    state.friendPresenceMeta.set(friend.uid, { serverMs: nextMs, seenLocalAt: 0 });
+                  } else if (!prevMeta || nextMs > prevMeta.serverMs) {
+                    state.friendPresenceMeta.set(friend.uid, {
+                      serverMs: nextMs,
+                      seenLocalAt: Date.now(),
+                    });
+                  }
+                  state.friendProfiles.set(friend.uid, data);
                 } else {
                   state.friendProfiles.delete(friend.uid);
+                  state.friendPresenceMeta.delete(friend.uid);
                 }
                 renderFriends();
                 if (!$("modal-invite-friends").classList.contains("hidden")) {
@@ -1221,7 +1250,7 @@ function renderFriends() {
     empty.className = "hint-text center-text";
     empty.style.padding = "28px 18px";
     empty.textContent = q.includes("#")
-      ? "Нажмите на самолётик в поиске, чтобы найти пользователя по точному Ник#тег."
+      ? "Нажмите на лупу в поиске, чтобы найти пользователя по точному Ник#тег."
       : "Среди друзей совпадений не найдено.";
     list.appendChild(empty);
     return;
@@ -2269,7 +2298,11 @@ function startRoomListeners(roomCode) {
       ),
       (snap) => {
         const kindOrder = { offer: 0, answer: 1, ice: 2, bye: 3 };
-        const freshDocs = snap.docs
+        const addedDocs =
+          typeof snap.docChanges === "function"
+            ? snap.docChanges().filter((c) => c.type === "added").map((c) => c.doc)
+            : snap.docs;
+        const freshDocs = addedDocs
           .filter((docSnap) => !state.handledSignalIds.has(docSnap.id))
           .map((docSnap) => ({ docSnap, signal: docSnap.data() }))
           .sort((a, b) => {
@@ -2279,11 +2312,16 @@ function startRoomListeners(roomCode) {
             return (kindOrder[a.signal.kind] ?? 9) - (kindOrder[b.signal.kind] ?? 9);
           });
 
-        const minValidMs = state.roomJoinedAtMs ? state.roomJoinedAtMs - 60_000 : 0;
+        const minByeValidMs = state.roomJoinedAtMs ? state.roomJoinedAtMs - 120_000 : 0;
         freshDocs.forEach(({ docSnap, signal }) => {
           state.handledSignalIds.add(docSnap.id);
+          if (state.handledSignalIds.size > 4000) {
+            const oldest = state.handledSignalIds.values().next().value;
+            if (oldest !== undefined) state.handledSignalIds.delete(oldest);
+          }
           const tsMs = getTimestampMs(signal.createdAt);
-          if (minValidMs && tsMs > 0 && tsMs < minValidMs) {
+          // Only filter stale "bye" signals by local clock so device clock skew never drops live offers/answers/ICE.
+          if (signal.kind === "bye" && minByeValidMs && tsMs > 0 && tsMs < minByeValidMs) {
             deleteDoc(docSnap.ref).catch(() => {});
             return;
           }
@@ -2313,6 +2351,7 @@ function sendHeartbeatNow(roomCode = state.roomCode) {
   });
   batch.commit().catch(() => {});
   updateMyPresence(state.db, uid, roomCode);
+  refreshCachedIdToken(state.user);
 }
 
 function startHeartbeatAndSpeakingLoops(roomCode) {
@@ -3220,7 +3259,11 @@ function cleanupRoomLocalOnly() {
   const monToggle = $("toggle-voice-monitor");
   if (monToggle) monToggle.checked = false;
   if (state.user && state.profile) {
-    updateMyPresence(state.db, state.user.uid, "");
+    if (document.visibilityState === "hidden") {
+      flushPresenceOfflineNow();
+    } else {
+      updateMyPresence(state.db, state.user.uid, "");
+    }
   }
 }
 
@@ -3575,11 +3618,13 @@ function wireEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       state.wasHidden = true;
-      if (!state.roomCode && state.user && state.profile) {
-        markMyPresenceOffline(state.db, state.user.uid);
+      if ((!state.roomCode || state.isLeaving) && state.user && state.profile) {
+        flushPresenceOfflineNow();
       }
       return;
     }
+    clearOfflinePresenceLock();
+    if (state.user) refreshCachedIdToken(state.user);
     if (!state.roomCode || !state.voiceEngine) {
       if (state.user && state.profile) {
         updateMyPresence(state.db, state.user.uid, "");
@@ -3595,7 +3640,9 @@ function wireEvents() {
     }
   });
   window.addEventListener("pageshow", (event) => {
-    if (state.user && state.profile) {
+    if (document.visibilityState === "visible" && state.user && state.profile) {
+      clearOfflinePresenceLock();
+      refreshCachedIdToken(state.user);
       updateMyPresence(state.db, state.user.uid, state.roomCode || "");
     }
     if (!event.persisted || !state.roomCode || !state.voiceEngine) return;
@@ -3603,7 +3650,8 @@ function wireEvents() {
     triggerAudioRecovery("pageshow", false);
   });
   window.addEventListener("online", () => {
-    if (state.user && state.profile) {
+    if (document.visibilityState === "visible" && state.user && state.profile) {
+      refreshCachedIdToken(state.user);
       updateMyPresence(state.db, state.user.uid, state.roomCode || "");
     }
     if (state.roomCode && state.voiceEngine) {
@@ -3626,19 +3674,46 @@ function wireEvents() {
   }
 
   window.addEventListener("beforeunload", () => {
-    if (!state.roomCode && state.user && state.profile) {
-      markMyPresenceOffline(state.db, state.user.uid);
+    if ((!state.roomCode || state.isLeaving) && state.user && state.profile) {
+      flushPresenceOfflineNow();
     }
   });
 
   window.addEventListener("pagehide", (event) => {
-    if (!event.persisted && state.user && state.profile) {
-      markMyPresenceOffline(state.db, state.user.uid);
+    // Always mark offline when not actively inside a room (even on bfcache persisted=true on mobile browsers)
+    if ((!state.roomCode || state.isLeaving || !event.persisted) && state.user && state.profile) {
+      flushPresenceOfflineNow();
     }
     if (!event.persisted && state.roomCode && state.user) {
       state.voiceEngine?.shutdown();
     }
   });
+}
+
+function refreshCachedIdToken(user) {
+  if (!user || typeof user.getIdToken !== "function") return;
+  const now = Date.now();
+  if (state.cachedIdToken && now - state.cachedIdTokenAt < 10 * 60_000) return;
+  user
+    .getIdToken()
+    .then((token) => {
+      if (state.user?.uid === user.uid && token) {
+        state.cachedIdToken = token;
+        state.cachedIdTokenAt = Date.now();
+      }
+    })
+    .catch(() => {});
+}
+
+function flushPresenceOfflineNow() {
+  if (!state.user?.uid) return;
+  markMyPresenceOfflineKeepalive({
+    projectId: state.firebaseProjectId,
+    databaseId: state.firestoreDatabaseId,
+    uid: state.user.uid,
+    idToken: state.cachedIdToken,
+  });
+  markMyPresenceOffline(state.db, state.user.uid);
 }
 
 init();

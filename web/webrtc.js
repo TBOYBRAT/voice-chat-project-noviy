@@ -56,6 +56,10 @@ function detectIosDevice() {
 // Gently raise Opus target bitrate from WebRTC's ~32 kbps default while keeping mono + FEC
 // so overall voice quality improves cleanly without burning through the 20 GB/mo TURN quota.
 const DEFAULT_OPUS_MAX_AVG_BITRATE = 64000;
+const RESTART_BACKOFF_MS = [3000, 5000, 8000, 12000, 20000, 30000];
+const MAX_AUTO_RESTART_ATTEMPTS = 8;
+const MAX_LOCAL_CANDIDATES_PER_PC = 40;
+const STALE_LOCAL_OFFER_MS = 8000;
 
 function tuneOpusSdp(sdp, maxAvgBitrate = DEFAULT_OPUS_MAX_AVG_BITRATE) {
   if (!sdp || typeof sdp !== "string") return sdp;
@@ -456,7 +460,8 @@ export class WebRtcVoiceEngine {
     // 3. Heal stuck / disconnected / failed peer connections
     const now = Date.now();
     let healthChanged = false;
-    for (const [remoteUid, pc] of this.peerConnections.entries()) {
+    for (const [remoteUid, pc] of Array.from(this.peerConnections.entries())) {
+      if (this.peerConnections.get(remoteUid) !== pc) continue;
       const meta = this.getOrCreatePeerMeta(remoteUid);
       const ice = pc.iceConnectionState;
       const conn = pc.connectionState;
@@ -479,13 +484,14 @@ export class WebRtcVoiceEngine {
             canTriggerFallback = now - relayWaitBase >= 3000;
           }
         }
-        if (canTriggerFallback && now - meta.lastRestartAt >= 1000) {
+        if (canTriggerFallback && now >= (meta.nextRestartAllowedAt || 0)) {
           healthChanged = true;
           const fb = this.enableTurnFallbackForPeer(remoteUid);
           this.restartPeerConnection(remoteUid, {
             iceRestart: true,
             forceRecreate: fb.needsRecreate,
             justEnabledTurn: fb.enabled,
+            respectCooldown: true,
           });
           continue;
         }
@@ -503,6 +509,7 @@ export class WebRtcVoiceEngine {
         if (ice === "connected" || ice === "completed") {
           meta.iceHintShown = false;
           meta.iceErr = "";
+          meta.turnErr = "";
         }
       }
 
@@ -514,33 +521,49 @@ export class WebRtcVoiceEngine {
 
       const tooLongDisconnected = meta.disconnectedAt > 0 && now - meta.disconnectedAt >= 3000;
       const isFailed = ice === "failed" || conn === "failed" || conn === "closed";
+      const staleLocalOffer =
+        pc.signalingState === "have-local-offer" &&
+        meta.lastOfferAt > 0 &&
+        now - meta.lastOfferAt >= STALE_LOCAL_OFFER_MS &&
+        ice !== "connected" &&
+        ice !== "completed";
       // Only send a gentle initial offer if BOTH peers are completely idle for >7s with no remote description
       const stuckWaitingOffer =
         !pc.remoteDescription &&
         pc.signalingState === "stable" &&
         !meta.makingOffer &&
         now - meta.createdAt >= 7000 &&
-        now - meta.lastRestartAt >= 10000;
+        now - meta.lastRestartAt >= 10000 &&
+        meta.restartAttempts < MAX_AUTO_RESTART_ATTEMPTS;
 
-      if (isFailed || tooLongDisconnected) {
+      if (isFailed || tooLongDisconnected || staleLocalOffer) {
         healthChanged = true;
-        if (now - meta.lastRestartAt >= 4000) {
-          let needsRecreate = false;
+        if (now >= (meta.nextRestartAllowedAt || 0) && meta.restartAttempts < MAX_AUTO_RESTART_ATTEMPTS) {
+          let needsRecreate = staleLocalOffer;
           let enabled = false;
           if (this.shouldEnableTurnOnFailure(meta, now)) {
             const fb = this.enableTurnFallbackForPeer(remoteUid);
-            needsRecreate = fb.needsRecreate;
+            needsRecreate = needsRecreate || fb.needsRecreate;
             enabled = fb.enabled;
           }
           this.restartPeerConnection(remoteUid, {
             iceRestart: true,
             forceRecreate: needsRecreate,
             justEnabledTurn: enabled,
+            respectCooldown: true,
           });
+        } else if (meta.restartAttempts >= MAX_AUTO_RESTART_ATTEMPTS && !meta.iceHintShown) {
+          meta.iceHintShown = true;
+          this.onNotice?.(
+            this.isTurnConfigured
+              ? "Не удаётся подключить звук — проверьте Wi-Fi или VPN"
+              : "Wi-Fi или VPN блокируют звук — попробуйте мобильный интернет"
+          );
         }
       } else if (stuckWaitingOffer) {
         healthChanged = true;
         meta.lastRestartAt = now;
+        meta.nextRestartAllowedAt = now + RESTART_BACKOFF_MS[0];
         this.createAndSendOffer(remoteUid, pc, { iceRestart: false });
       }
     }
@@ -592,7 +615,8 @@ export class WebRtcVoiceEngine {
       // When network changes (Wi-Fi -> 4G) and hideIp is off, reset TURN fallback so direct P2P gets retried first.
       const isNetworkHandover = reason === "online" || reason === "network";
       const now = Date.now();
-      for (const [remoteUid, pc] of this.peerConnections.entries()) {
+      for (const [remoteUid, pc] of Array.from(this.peerConnections.entries())) {
+        if (this.peerConnections.get(remoteUid) !== pc) continue;
         const meta = this.getOrCreatePeerMeta(remoteUid);
         const ice = pc.iceConnectionState;
         const conn = pc.connectionState;
@@ -607,10 +631,12 @@ export class WebRtcVoiceEngine {
                 meta.disconnectedAt > 0 &&
                 now - meta.disconnectedAt >= 5000)));
 
-        if (broken && (forceIceRestart || now - meta.lastRestartAt >= 4000)) {
+        if (broken && (forceIceRestart || now >= (meta.nextRestartAllowedAt || 0))) {
           await this.restartPeerConnection(remoteUid, {
             iceRestart: true,
-            forceRecreate: isNetworkHandover,
+            forceRecreate: isNetworkHandover || forceIceRestart,
+            manual: forceIceRestart || isNetworkHandover,
+            respectCooldown: !(forceIceRestart || isNetworkHandover),
           });
         }
       }
@@ -1207,7 +1233,6 @@ export class WebRtcVoiceEngine {
   buildStunUrls() {
     const urls = [
       "stun:stun.l.google.com:19302",
-      "stun:stun1.l.google.com:19302",
       "stun:stun.cloudflare.com:3478",
     ];
     const seen = new Set(urls.map((u) => u.toLowerCase()));
@@ -1217,15 +1242,15 @@ export class WebRtcVoiceEngine {
       if (lower.startsWith("stun:")) {
         const clean = raw.split("?")[0];
         const key = clean.toLowerCase();
-        if (!seen.has(key) && derivedCount < 2) {
+        if (!seen.has(key) && derivedCount < 1) {
           seen.add(key);
           urls.push(clean);
           derivedCount++;
         }
         continue;
       }
-      // Derive credential-free UDP STUN URLs from turn: URLs (0 bytes of TURN relay quota).
-      if (lower.startsWith("turn:") && !/transport\s*=\s*tcp/i.test(lower) && derivedCount < 2) {
+      // Derive at most 1 credential-free UDP STUN URL from turn: URLs (0 bytes of TURN relay quota).
+      if (lower.startsWith("turn:") && !/transport\s*=\s*tcp/i.test(lower) && derivedCount < 1) {
         const stunUrl = "stun:" + raw.slice(5).split("?")[0];
         const key = stunUrl.toLowerCase();
         if (!seen.has(key)) {
@@ -1303,12 +1328,16 @@ export class WebRtcVoiceEngine {
         createdAt: Date.now(),
         disconnectedAt: 0,
         lastRestartAt: 0,
+        nextRestartAllowedAt: 0,
+        restartAttempts: 0,
+        lastOfferAt: 0,
         checkingSince: 0,
         remoteDescAt: 0,
         remoteRelayAt: 0,
         iceHintShown: false,
         localIce: { host: 0, srflx: 0, relay: 0 },
         remoteIce: { host: 0, srflx: 0, relay: 0 },
+        sentCandidates: new Set(),
         localMdns: false,
         remoteMdns: false,
         localV4Prefixes: new Set(),
@@ -1316,6 +1345,7 @@ export class WebRtcVoiceEngine {
         localHostV6: false,
         remoteHostV6: false,
         iceErr: "",
+        turnErr: "",
       };
       this.peerMeta.set(remoteUid, meta);
     }
@@ -1376,7 +1406,7 @@ export class WebRtcVoiceEngine {
         existingPc.connectionState === "closed" ||
         existingPc.iceConnectionState === "failed"
       ) {
-        this.restartPeerConnection(remoteUid, { iceRestart: true });
+        this.restartPeerConnection(remoteUid, { iceRestart: true, respectCooldown: true });
       }
     }
     this.emitPeerHealth();
@@ -1387,12 +1417,14 @@ export class WebRtcVoiceEngine {
     const meta = this.getOrCreatePeerMeta(remoteUid);
     meta.createdAt = Date.now();
     meta.disconnectedAt = 0;
+    meta.lastOfferAt = 0;
     meta.checkingSince = 0;
     meta.remoteDescAt = 0;
     meta.remoteRelayAt = 0;
     meta.iceHintShown = false;
     meta.localIce = { host: 0, srflx: 0, relay: 0 };
     meta.remoteIce = { host: 0, srflx: 0, relay: 0 };
+    meta.sentCandidates = new Set();
     meta.localMdns = false;
     meta.remoteMdns = false;
     meta.localV4Prefixes = new Set();
@@ -1400,6 +1432,7 @@ export class WebRtcVoiceEngine {
     meta.localHostV6 = false;
     meta.remoteHostV6 = false;
     meta.iceErr = "";
+    meta.turnErr = "";
     meta.makingOffer = false;
     meta.ignoreOffer = false;
 
@@ -1418,54 +1451,65 @@ export class WebRtcVoiceEngine {
       rtcCfg.iceTransportPolicy = "relay";
     }
     const pc = new RTCPeerConnection(rtcCfg);
+    const isCurrent = () => !this.isShuttingDown && this.peerConnections.get(remoteUid) === pc;
 
     pc.onicecandidateerror = (event) => {
-      if (event?.errorCode) {
-        meta.iceErr = String(event.errorCode);
+      if (!isCurrent() || !event?.errorCode) return;
+      const code = String(event.errorCode);
+      const urlStr = String(event.url || "").toLowerCase();
+      if (urlStr.startsWith("turn:") || urlStr.startsWith("turns:")) {
+        meta.turnErr = code;
       }
+      meta.iceErr = code;
     };
 
     pc.onicecandidate = (event) => {
-      if (event.candidate) {
-        const cStr = event.candidate.candidate || "";
-        this.recordCandidateMeta(meta, "local", cStr);
-        this.signalsSent++;
-        this.onSendSignal(remoteUid, "ice", {
-          candidate: cStr,
-          sdpMid: event.candidate.sdpMid || "",
-          sdpMLineIndex:
-            typeof event.candidate.sdpMLineIndex === "number" ? event.candidate.sdpMLineIndex : 0,
-        });
-      }
+      if (!isCurrent() || !event.candidate) return;
+      const cStr = event.candidate.candidate || "";
+      if (!cStr) return;
+      if (meta.sentCandidates.has(cStr)) return;
+      if (meta.sentCandidates.size >= MAX_LOCAL_CANDIDATES_PER_PC) return;
+      meta.sentCandidates.add(cStr);
+      this.recordCandidateMeta(meta, "local", cStr);
+      this.signalsSent++;
+      this.onSendSignal(remoteUid, "ice", {
+        candidate: cStr,
+        sdpMid: event.candidate.sdpMid || "",
+        sdpMLineIndex:
+          typeof event.candidate.sdpMLineIndex === "number" ? event.candidate.sdpMLineIndex : 0,
+      });
     };
 
     pc.oniceconnectionstatechange = () => {
+      if (!isCurrent()) return;
       const s = pc.iceConnectionState;
       if (s === "checking") {
         if (!meta.checkingSince) meta.checkingSince = Date.now();
       } else if (s === "failed") {
         meta.checkingSince = 0;
         const now = Date.now();
-        const cooldown = meta.useTurn ? 3000 : 1500;
-        if (now - meta.lastRestartAt >= cooldown) {
-          let needsRecreate = false;
-          let enabled = false;
-          if (this.shouldEnableTurnOnFailure(meta, now)) {
-            const fb = this.enableTurnFallbackForPeer(remoteUid);
-            needsRecreate = fb.needsRecreate;
-            enabled = fb.enabled;
-          }
-          this.restartPeerConnection(remoteUid, {
-            iceRestart: true,
-            forceRecreate: needsRecreate,
-            justEnabledTurn: enabled,
-          });
+        let needsRecreate = false;
+        let enabled = false;
+        if (this.shouldEnableTurnOnFailure(meta, now)) {
+          const fb = this.enableTurnFallbackForPeer(remoteUid);
+          needsRecreate = fb.needsRecreate;
+          enabled = fb.enabled;
         }
+        this.restartPeerConnection(remoteUid, {
+          iceRestart: true,
+          forceRecreate: needsRecreate,
+          justEnabledTurn: enabled,
+          respectCooldown: true,
+        });
       } else if (s === "connected" || s === "completed") {
         meta.disconnectedAt = 0;
         meta.checkingSince = 0;
+        meta.lastOfferAt = 0;
+        meta.restartAttempts = 0;
+        meta.nextRestartAllowedAt = 0;
         meta.iceHintShown = false;
         meta.iceErr = "";
+        meta.turnErr = "";
         this.setupMediaSession();
         this.ensureRemoteTracksBound(remoteUid, pc);
         this.refreshRemotePlayback(false);
@@ -1477,26 +1521,31 @@ export class WebRtcVoiceEngine {
     };
 
     pc.onconnectionstatechange = () => {
+      if (!isCurrent()) return;
       const s = pc.connectionState;
       if (s === "failed") {
         const now = Date.now();
-        const cooldown = meta.useTurn ? 3000 : 1500;
-        if (now - meta.lastRestartAt >= cooldown) {
-          let needsRecreate = false;
-          let enabled = false;
-          if (this.shouldEnableTurnOnFailure(meta, now)) {
-            const fb = this.enableTurnFallbackForPeer(remoteUid);
-            needsRecreate = fb.needsRecreate;
-            enabled = fb.enabled;
-          }
-          this.restartPeerConnection(remoteUid, {
-            iceRestart: true,
-            forceRecreate: needsRecreate,
-            justEnabledTurn: enabled,
-          });
+        let needsRecreate = false;
+        let enabled = false;
+        if (this.shouldEnableTurnOnFailure(meta, now)) {
+          const fb = this.enableTurnFallbackForPeer(remoteUid);
+          needsRecreate = fb.needsRecreate;
+          enabled = fb.enabled;
         }
+        this.restartPeerConnection(remoteUid, {
+          iceRestart: true,
+          forceRecreate: needsRecreate,
+          justEnabledTurn: enabled,
+          respectCooldown: true,
+        });
       } else if (s === "connected") {
         meta.disconnectedAt = 0;
+        meta.lastOfferAt = 0;
+        meta.restartAttempts = 0;
+        meta.nextRestartAllowedAt = 0;
+        meta.iceHintShown = false;
+        meta.iceErr = "";
+        meta.turnErr = "";
         this.setupMediaSession();
         this.ensureRemoteTracksBound(remoteUid, pc);
         this.refreshRemotePlayback(false);
@@ -1506,6 +1555,7 @@ export class WebRtcVoiceEngine {
     };
 
     pc.onsignalingstatechange = () => {
+      if (!isCurrent()) return;
       if (pc.signalingState === "stable") {
         meta.ignoreOffer = false;
       }
@@ -1513,12 +1563,13 @@ export class WebRtcVoiceEngine {
     };
 
     pc.ontrack = (event) => {
+      if (!isCurrent()) return;
       const track = event.track;
       if (track.kind !== "audio") return;
       const stream =
         event.streams && event.streams[0] ? event.streams[0] : new MediaStream([track]);
       track.onunmute = () => {
-        if (this.isShuttingDown) return;
+        if (!isCurrent()) return;
         this.attachRemoteStream(remoteUid, stream, false);
       };
       this.attachRemoteStream(remoteUid, stream, false);
@@ -1539,25 +1590,63 @@ export class WebRtcVoiceEngine {
 
   async restartPeerConnection(
     remoteUid,
-    { iceRestart = true, forceRecreate = false, justEnabledTurn = false } = {}
+    {
+      iceRestart = true,
+      forceRecreate = false,
+      justEnabledTurn = false,
+      respectCooldown = false,
+      manual = false,
+    } = {}
   ) {
     if (!this.initialized || this.isShuttingDown) return;
+    const now = Date.now();
     const prevMeta = this.getOrCreatePeerMeta(remoteUid);
+    if (manual) {
+      prevMeta.restartAttempts = 0;
+      prevMeta.nextRestartAllowedAt = 0;
+    } else if (!justEnabledTurn) {
+      if (prevMeta.restartAttempts >= MAX_AUTO_RESTART_ATTEMPTS) {
+        return;
+      }
+      if (respectCooldown && now < (prevMeta.nextRestartAllowedAt || 0)) {
+        return;
+      }
+    }
+
     const keepUseTurn = Boolean(prevMeta.useTurn);
-    prevMeta.lastRestartAt = Date.now();
+    const nextAttempts = manual
+      ? 0
+      : justEnabledTurn
+        ? prevMeta.restartAttempts
+        : prevMeta.restartAttempts + 1;
+    const backoffDelay =
+      RESTART_BACKOFF_MS[Math.min(Math.max(0, nextAttempts - 1), RESTART_BACKOFF_MS.length - 1)];
+
+    prevMeta.restartAttempts = nextAttempts;
+    prevMeta.lastRestartAt = now;
+    prevMeta.nextRestartAllowedAt = now + backoffDelay;
 
     let pc = this.peerConnections.get(remoteUid);
+    const staleLocalOffer =
+      Boolean(pc) &&
+      pc.signalingState === "have-local-offer" &&
+      prevMeta.lastOfferAt > 0 &&
+      now - prevMeta.lastOfferAt >= STALE_LOCAL_OFFER_MS;
     const mustRecreate =
       forceRecreate ||
       !pc ||
       pc.connectionState === "closed" ||
       pc.signalingState === "closed" ||
+      staleLocalOffer ||
+      nextAttempts >= 2 ||
       (justEnabledTurn && pc.signalingState !== "stable");
     if (mustRecreate) {
       this.closePeer(remoteUid, { keepSignalQueue: true });
       const nextMeta = this.getOrCreatePeerMeta(remoteUid);
       nextMeta.useTurn = keepUseTurn;
-      nextMeta.lastRestartAt = Date.now();
+      nextMeta.restartAttempts = nextAttempts;
+      nextMeta.lastRestartAt = now;
+      nextMeta.nextRestartAllowedAt = now + backoffDelay;
       pc = this.createPeerConnection(remoteUid);
     }
 
@@ -1636,6 +1725,8 @@ export class WebRtcVoiceEngine {
   }
 
   async createAndSendOffer(remoteUid, pc, { iceRestart = false } = {}) {
+    if (this.isShuttingDown || !pc || this.peerConnections.get(remoteUid) !== pc) return;
+    if (pc.signalingState === "closed") return;
     const meta = this.getOrCreatePeerMeta(remoteUid);
     if (meta.makingOffer) return;
     meta.makingOffer = true;
@@ -1645,6 +1736,7 @@ export class WebRtcVoiceEngine {
         offerToReceiveVideo: false,
         iceRestart,
       });
+      if (this.isShuttingDown || this.peerConnections.get(remoteUid) !== pc) return;
       if (pc.signalingState !== "stable" && pc.signalingState !== "have-local-offer") return;
       const tunedOffer = { type: offer.type, sdp: tuneOpusSdp(offer.sdp) };
       try {
@@ -1652,6 +1744,8 @@ export class WebRtcVoiceEngine {
       } catch (_) {
         await pc.setLocalDescription(offer);
       }
+      if (this.isShuttingDown || this.peerConnections.get(remoteUid) !== pc) return;
+      meta.lastOfferAt = Date.now();
       this.signalsSent++;
       this.onSendSignal(remoteUid, "offer", { sdp: pc.localDescription?.sdp || tunedOffer.sdp });
     } catch (err) {
@@ -1663,17 +1757,22 @@ export class WebRtcVoiceEngine {
   }
 
   async createAndSendAnswer(remoteUid, pc) {
+    if (this.isShuttingDown || !pc || this.peerConnections.get(remoteUid) !== pc) return;
+    if (pc.signalingState !== "have-remote-offer") return;
     try {
       const answer = await pc.createAnswer({
         offerToReceiveAudio: true,
         offerToReceiveVideo: false,
       });
+      if (this.isShuttingDown || this.peerConnections.get(remoteUid) !== pc) return;
+      if (pc.signalingState !== "have-remote-offer") return;
       const tunedAnswer = { type: answer.type, sdp: tuneOpusSdp(answer.sdp) };
       try {
         await pc.setLocalDescription(tunedAnswer);
       } catch (_) {
         await pc.setLocalDescription(answer);
       }
+      if (this.isShuttingDown || this.peerConnections.get(remoteUid) !== pc) return;
       this.signalsSent++;
       this.onSendSignal(remoteUid, "answer", { sdp: pc.localDescription?.sdp || tunedAnswer.sdp });
     } catch (err) {
@@ -1710,8 +1809,14 @@ export class WebRtcVoiceEngine {
 
     if (signal.kind === "offer" && signal.sdp) {
       let pc = this.peerConnections.get(remoteUid);
-      if (!pc || pc.connectionState === "closed" || pc.signalingState === "closed") {
-        if (pc) this.closePeer(remoteUid);
+      const pcBroken =
+        !pc ||
+        pc.connectionState === "closed" ||
+        pc.signalingState === "closed" ||
+        pc.iceConnectionState === "failed" ||
+        pc.connectionState === "failed";
+      if (pcBroken) {
+        if (pc) this.closePeer(remoteUid, { keepSignalQueue: true });
         pc = this.createPeerConnection(remoteUid);
       }
       const meta = this.getOrCreatePeerMeta(remoteUid);
@@ -1721,19 +1826,38 @@ export class WebRtcVoiceEngine {
         return;
       }
 
+      const applyOfferAndAnswer = async (targetPc, targetMeta, allowRollback) => {
+        if (allowRollback) {
+          await targetPc.setLocalDescription({ type: "rollback" }).catch(() => {});
+        }
+        await targetPc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: signal.sdp }));
+        if (this.peerConnections.get(remoteUid) !== targetPc) return;
+        targetMeta.lastOfferAt = 0;
+        if (/\btyp\s+relay\b/i.test(signal.sdp) && !targetMeta.remoteRelayAt) {
+          targetMeta.remoteRelayAt = Date.now();
+        }
+        if (!targetMeta.remoteDescAt) targetMeta.remoteDescAt = Date.now();
+        targetMeta.ignoreOffer = false;
+        await this.flushPendingIce(remoteUid, targetPc);
+        await this.createAndSendAnswer(remoteUid, targetPc);
+      };
+
       try {
-        if (offerCollision && meta.polite) {
-          await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
-        }
-        await pc.setRemoteDescription(new RTCSessionDescription({ type: "offer", sdp: signal.sdp }));
-        if (/\btyp\s+relay\b/i.test(signal.sdp) && !meta.remoteRelayAt) {
-          meta.remoteRelayAt = Date.now();
-        }
-        if (!meta.remoteDescAt) meta.remoteDescAt = Date.now();
-        meta.ignoreOffer = false;
-        await this.flushPendingIce(remoteUid, pc);
-        await this.createAndSendAnswer(remoteUid, pc);
+        await applyOfferAndAnswer(pc, meta, offerCollision && meta.polite);
       } catch (err) {
+        if (err?.name === "InvalidStateError" || err?.name === "OperationError") {
+          try {
+            this.closePeer(remoteUid, { keepSignalQueue: true });
+            const freshPc = this.createPeerConnection(remoteUid);
+            const freshMeta = this.getOrCreatePeerMeta(remoteUid);
+            await applyOfferAndAnswer(freshPc, freshMeta, false);
+            return;
+          } catch (retryErr) {
+            this.lastError = `rxOffer: ${retryErr?.name || retryErr?.message || "err"}`;
+            console.warn("handle offer retry failed:", remoteUid, retryErr);
+            return;
+          }
+        }
         this.lastError = `rxOffer: ${err?.name || err?.message || "err"}`;
         console.warn("handle offer failed:", remoteUid, err);
       }
@@ -1746,6 +1870,8 @@ export class WebRtcVoiceEngine {
       const meta = this.getOrCreatePeerMeta(remoteUid);
       try {
         await pc.setRemoteDescription(new RTCSessionDescription({ type: "answer", sdp: signal.sdp }));
+        if (this.peerConnections.get(remoteUid) !== pc) return;
+        meta.lastOfferAt = 0;
         if (/\btyp\s+relay\b/i.test(signal.sdp) && !meta.remoteRelayAt) {
           meta.remoteRelayAt = Date.now();
         }
@@ -2052,13 +2178,15 @@ export class WebRtcVoiceEngine {
       const lanPart = lan ? ` lan:${lan}` : "";
       iceDiag = ` · L:${li.host}/${li.srflx}/${li.relay} R:${ri.host}/${ri.srflx}/${ri.relay} m:${mdns}${lanPart}`;
       if (firstMeta.useTurn && !this.hideIp) iceDiag += " tr:1";
-      if (firstMeta.iceErr) iceDiag += ` ie:${firstMeta.iceErr}`;
+      if (firstMeta.restartAttempts > 0) iceDiag += ` ra:${firstMeta.restartAttempts}`;
+      if (firstMeta.turnErr) iceDiag += ` te:${firstMeta.turnErr}`;
+      else if (firstMeta.iceErr) iceDiag += ` ie:${firstMeta.iceErr}`;
       const tx = Number(this.lastRouteInfo?.tx || 0);
       const rx = Number(this.lastRouteInfo?.rx || 0);
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v43 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v44 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
@@ -2087,6 +2215,14 @@ export class WebRtcVoiceEngine {
 
     const pc = this.peerConnections.get(remoteUid);
     if (pc) {
+      try {
+        pc.onicecandidate = null;
+        pc.onicecandidateerror = null;
+        pc.oniceconnectionstatechange = null;
+        pc.onconnectionstatechange = null;
+        pc.onsignalingstatechange = null;
+        pc.ontrack = null;
+      } catch (_) {}
       try { pc.close(); } catch (_) {}
     }
     this.peerConnections.delete(remoteUid);
