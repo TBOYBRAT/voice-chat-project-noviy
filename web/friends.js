@@ -13,6 +13,7 @@ import {
   runTransaction,
   collection,
   serverTimestamp,
+  Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 export function sanitizeDisplayName(raw) {
@@ -315,11 +316,34 @@ export async function deleteRoomInvite(db, myUid, inviteId) {
   await deleteDoc(doc(db, "users", myUid, "invites", inviteId)).catch(() => {});
 }
 
+export async function declineRoomInvite(db, myUid, inviteId) {
+  if (!myUid || !inviteId) return;
+  const inviteRef = doc(db, "users", myUid, "invites", inviteId);
+  try {
+    await updateDoc(inviteRef, {
+      status: "declined",
+      respondedAt: serverTimestamp(),
+    });
+  } catch (_) {
+    // Fallback if updated Firestore rules haven't been deployed yet
+    await deleteDoc(inviteRef).catch(() => {});
+  }
+}
+
 export function updateMyPresence(db, uid, activeRoomCode = "") {
-  if (!uid) return;
-  updateDoc(doc(db, "users", uid), {
+  if (!uid) return Promise.resolve();
+  return updateDoc(doc(db, "users", uid), {
     activeRoomCode: activeRoomCode || "",
     lastSeenAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
+export function markMyPresenceOffline(db, uid) {
+  if (!uid) return Promise.resolve();
+  return updateDoc(doc(db, "users", uid), {
+    activeRoomCode: "",
+    lastSeenAt: Timestamp.fromMillis(1000),
     updatedAt: serverTimestamp(),
   }).catch(() => {});
 }

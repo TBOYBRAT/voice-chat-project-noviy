@@ -207,7 +207,9 @@ service cloud.firestore {
 
       // --- ROOM INVITES (friends-only) ---
       match /invites/{inviteId} {
-        allow get, list: if isSignedIn() && userId == request.auth.uid;
+        allow get: if isSignedIn() &&
+                      (userId == request.auth.uid || existing().fromUid == request.auth.uid);
+        allow list: if isSignedIn() && userId == request.auth.uid;
 
         allow create: if isSignedIn() &&
                          isValidId(inviteId) &&
@@ -228,7 +230,12 @@ service cloud.firestore {
                          incoming().keys().hasAll(['fromUid', 'fromName', 'fromColorIndex', 'roomCode', 'createdAt']) &&
                          incoming().keys().hasOnly(['fromUid', 'fromName', 'fromColorIndex', 'fromAvatarBase64', 'roomCode', 'createdAt']);
 
-        allow update: if false;
+        allow update: if isSignedIn() &&
+                         userId == request.auth.uid &&
+                         existing().fromUid != userId &&
+                         incoming().status == 'declined' &&
+                         isValidTimestamp(incoming().respondedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt']);
 
         allow delete: if isSignedIn() &&
                          (userId == request.auth.uid || existing().fromUid == request.auth.uid);

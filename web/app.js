@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=31";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=31";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=32";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=32";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -47,15 +47,17 @@ import {
   removeFriend,
   sendRoomInvite,
   deleteRoomInvite,
+  declineRoomInvite,
   updateMyPresence,
-} from "./friends.js?v=31";
+  markMyPresenceOffline,
+} from "./friends.js?v=32";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
-const ONLINE_THRESHOLD_MS = 90_000;
-const HEARTBEAT_INTERVAL_MS = 25_000;
-const HOME_PRESENCE_INTERVAL_MS = 45_000;
-const PRESENCE_RENDER_INTERVAL_MS = 30_000;
+const ONLINE_THRESHOLD_MS = 20_000;
+const HEARTBEAT_INTERVAL_MS = 10_000;
+const HOME_PRESENCE_INTERVAL_MS = 8_000;
+const PRESENCE_RENDER_INTERVAL_MS = 3_000;
 const ROOM_TTL_HOURS = 12;
 const CALL_HISTORY_STORAGE_KEY = "voice_room_call_history_v1";
 
@@ -89,13 +91,13 @@ function showScreen(name) {
 }
 
 let toastTimer = null;
-function showToast(text) {
+function showToast(text, durationMs = 2600) {
   const el = $("toast");
   if (!el) return;
   el.textContent = text;
   el.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+  toastTimer = setTimeout(() => el.classList.add("hidden"), durationMs);
 }
 
 function setBanner(id, message) {
@@ -831,13 +833,14 @@ function startHomeSocialListeners() {
   const uid = state.user?.uid;
   if (!uid) return;
 
-  // Incoming room invites
+  // Incoming room invites (hide already-declined docs waiting for sender cleanup)
   state.homeUnsubscribers.push(
     onSnapshot(
       collection(state.db, "users", uid, "invites"),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((inv) => inv.status !== "declined")
           .sort((a, b) => getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt));
         state.invites = list;
         renderInvites();
@@ -895,6 +898,7 @@ function startHomeSocialListeners() {
                 if (!$("modal-invite-friends").classList.contains("hidden")) {
                   renderInviteFriendsModal();
                 }
+                checkPendingInvitesOffline();
               },
               () => {}
             );
@@ -906,21 +910,29 @@ function startHomeSocialListeners() {
         if (!$("modal-invite-friends").classList.contains("hidden")) {
           renderInviteFriendsModal();
         }
+        checkPendingInvitesOffline();
       },
       (err) => console.warn("Friends listener error:", err)
     )
   );
 
-  // Home presence heartbeat every 45s (only updates empty activeRoomCode when not inside a room)
+  // Fast home presence heartbeat every 8s while tab is visible
   state.homePresenceTimer = setInterval(() => {
     if (state.user && !state.roomCode && document.visibilityState === "visible") {
       updateMyPresence(state.db, state.user.uid, "");
     }
   }, HOME_PRESENCE_INTERVAL_MS);
 
-  // Periodically re-render friends so >90s stale online status expires gracefully
+  // Re-check local freshness every 3s across friends list, rooms tab, invite sheet & pending invites (0 Firestore reads)
   state.presenceRenderTimer = setInterval(() => {
-    if (!state.roomCode) renderFriends();
+    if (!state.roomCode) {
+      renderFriends();
+    } else {
+      if (!$("modal-invite-friends")?.classList.contains("hidden")) {
+        renderInviteFriendsModal();
+      }
+      checkPendingInvitesOffline();
+    }
   }, PRESENCE_RENDER_INTERVAL_MS);
 }
 
@@ -978,7 +990,7 @@ function renderInvites() {
     declineBtn.className = "btn btn-danger-soft btn-xs";
     declineBtn.textContent = "Отклонить";
     declineBtn.addEventListener("click", () => {
-      deleteRoomInvite(state.db, state.user.uid, inv.id);
+      declineRoomInvite(state.db, state.user.uid, inv.id);
       showToast("Вызов отклонён");
     });
 
@@ -1393,7 +1405,7 @@ function renderRoomsTab() {
       declineBtn.className = "btn btn-danger-soft btn-xs";
       declineBtn.textContent = "Отклонить";
       declineBtn.addEventListener("click", () => {
-        deleteRoomInvite(state.db, state.user.uid, rm.inviteId);
+        declineRoomInvite(state.db, state.user.uid, rm.inviteId);
         showToast("Вызов отклонён");
       });
       actions.appendChild(declineBtn);
@@ -1663,11 +1675,14 @@ function renderInviteFriendsModal() {
         btn.disabled = true;
         try {
           const inviteId = await sendRoomInvite(state.db, state.profile, f.uid, state.roomCode);
-          if (inviteId) state.sentInvites.push({ friendUid: f.uid, inviteId });
           state.invitedRecently.add(f.uid);
           btn.textContent = "Позвано";
           btn.className = "btn btn-outline btn-sm";
-          showToast(`Приглашение отправлено: ${f.displayName}`);
+          if (inviteId) {
+            trackSentInvite(state.roomCode, f.uid, f.displayName, inviteId);
+          } else {
+            showToast(`Приглашение отправлено: ${f.displayName}`);
+          }
         } catch (err) {
           btn.disabled = false;
           showToast(mapFirestoreError(err));
@@ -1740,8 +1755,125 @@ async function handleSignOut() {
   if (state.roomCode) {
     await leaveRoomCleanly();
   }
+  if (state.user?.uid) {
+    await markMyPresenceOffline(state.db, state.user.uid);
+  }
   stopHomeSocialListeners();
   await signOut(state.auth);
+}
+
+function clearSentInviteEntry(entry) {
+  if (entry?.unsub) {
+    try { entry.unsub(); } catch (_) {}
+    entry.unsub = null;
+  }
+}
+
+function removeSentInviteByFriend(friendUid) {
+  const remaining = [];
+  for (const entry of state.sentInvites) {
+    if (entry.friendUid === friendUid) {
+      clearSentInviteEntry(entry);
+    } else {
+      remaining.push(entry);
+    }
+  }
+  state.sentInvites = remaining;
+}
+
+function trackSentInvite(roomCode, friendUid, friendName, inviteId) {
+  if (!roomCode || !friendUid || !inviteId || !state.user || !state.profile) return;
+  const safeName = friendName || "Друг";
+  const presence = getFriendPresence({ uid: friendUid, displayName: safeName });
+  const isOnlineNow = Boolean(presence.online || presence.inRoom);
+
+  removeSentInviteByFriend(friendUid);
+
+  const entry = {
+    roomCode,
+    friendUid,
+    friendName: safeName,
+    inviteId,
+    wasOnline: isOnlineNow,
+    notifiedOffline: !isOnlineNow,
+    unsub: null,
+  };
+
+  if (!isOnlineNow) {
+    showToast(`${safeName} сейчас не в сети — приглашение отправлено`, 3800);
+    sendSystemMessage(
+      roomCode,
+      state.user.uid,
+      state.profile.displayName,
+      `${safeName} сейчас не в сети — приглашение отправлено.`
+    );
+  } else {
+    showToast(`Приглашение отправлено: ${safeName}`);
+  }
+
+  const inviteRef = doc(state.db, "users", friendUid, "invites", inviteId);
+  entry.unsub = onSnapshot(
+    inviteRef,
+    (snap) => {
+      if (state.roomCode !== roomCode) return;
+      if (!snap.exists()) return;
+      const data = snap.data();
+      if (data?.status === "declined") {
+        removeSentInviteByFriend(friendUid);
+        state.invitedRecently.delete(friendUid);
+        deleteDoc(inviteRef).catch(() => {});
+        if (!$("modal-invite-friends")?.classList.contains("hidden")) {
+          renderInviteFriendsModal();
+        }
+        showToast(`${safeName} отклонил(а) вызов`, 4200);
+        if (state.user && state.profile) {
+          sendSystemMessage(
+            roomCode,
+            state.user.uid,
+            state.profile.displayName,
+            `${safeName} отклонил вызов.`
+          );
+        }
+      }
+    },
+    () => {
+      // Ignore permission-denied if updated Firestore rules haven't been deployed yet
+    }
+  );
+
+  state.sentInvites.push(entry);
+}
+
+function checkPendingInvitesOffline() {
+  if (!state.roomCode || !state.user || !state.profile || state.sentInvites.length === 0) return;
+  const memberSet = new Set(state.participants.map((p) => p.userId));
+  const remaining = [];
+  for (const entry of state.sentInvites) {
+    if (entry.roomCode !== state.roomCode) {
+      clearSentInviteEntry(entry);
+      continue;
+    }
+    if (memberSet.has(entry.friendUid)) {
+      clearSentInviteEntry(entry);
+      continue;
+    }
+    const presence = getFriendPresence({ uid: entry.friendUid, displayName: entry.friendName });
+    if (presence.online || presence.inRoom) {
+      entry.wasOnline = true;
+      entry.notifiedOffline = false;
+    } else if (!entry.notifiedOffline) {
+      entry.notifiedOffline = true;
+      showToast(`${entry.friendName} вышел из сети`, 4200);
+      sendSystemMessage(
+        state.roomCode,
+        state.user.uid,
+        state.profile.displayName,
+        `${entry.friendName} вышел из сети.`
+      );
+    }
+    remaining.push(entry);
+  }
+  state.sentInvites = remaining;
 }
 
 // --- ROOM OPERATIONS (NO ROOM CODES SHOWN IN UI) ---
@@ -1808,9 +1940,12 @@ async function createRoom(inviteFriend = null) {
       enterRoomScreen(roomCode, engine);
       try {
         const inviteId = await sendRoomInvite(state.db, state.profile, targetFriend.uid, roomCode);
-        if (inviteId) state.sentInvites.push({ friendUid: targetFriend.uid, inviteId });
         state.invitedRecently.add(targetFriend.uid);
-        showToast(`Звоним ${targetFriend.displayName}…`);
+        if (inviteId) {
+          trackSentInvite(roomCode, targetFriend.uid, targetFriend.displayName, inviteId);
+        } else {
+          showToast(`Звоним ${targetFriend.displayName}…`);
+        }
       } catch (invErr) {
         showToast(`Не удалось отправить вызов: ${mapFirestoreError(invErr)}`);
       }
@@ -2099,6 +2234,7 @@ function startRoomListeners(roomCode) {
         const tabLabel = $("tab-participants-label");
         if (tabLabel) tabLabel.textContent = `Участники (${Math.max(1, list.length)})`;
         renderParticipants();
+        checkPendingInvitesOffline();
         if (!$("modal-invite-friends").classList.contains("hidden")) {
           renderInviteFriendsModal();
         }
@@ -3054,6 +3190,10 @@ function cleanupRoomLocalOnly() {
   state.speakingUids.clear();
   state.handledSignalIds.clear();
   state.invitedRecently.clear();
+  if (Array.isArray(state.sentInvites)) {
+    state.sentInvites.forEach(clearSentInviteEntry);
+  }
+  state.sentInvites = [];
   if (state.voiceEngine) {
     state.voiceEngine.shutdown();
     state.voiceEngine = null;
@@ -3088,6 +3228,7 @@ async function leaveRoomCleanly() {
   const uid = state.user?.uid;
   const peerUids = state.participants.map((p) => p.userId).filter((u) => u && u !== uid);
   const invitesToCancel = Array.isArray(state.sentInvites) ? [...state.sentInvites] : [];
+  invitesToCancel.forEach(clearSentInviteEntry);
   state.sentInvites = [];
   const displayName = state.profile?.displayName || "Участник";
 
@@ -3450,16 +3591,23 @@ function wireEvents() {
     { passive: true }
   );
 
-  // Automatic background / screen-off / network handover recovery
+  // Automatic background / screen-off / network handover recovery & instant presence updates
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       state.wasHidden = true;
+      if (!state.roomCode && state.user && state.profile) {
+        markMyPresenceOffline(state.db, state.user.uid);
+      }
       return;
     }
     if (!state.roomCode || !state.voiceEngine) {
-      if (state.user && state.profile) updateMyPresence(state.db, state.user.uid, "");
+      if (state.user && state.profile) {
+        updateMyPresence(state.db, state.user.uid, "");
+        renderFriends();
+      }
       return;
     }
+    updateMyPresence(state.db, state.user.uid, state.roomCode);
     requestWakeLock();
     if (state.wasHidden) {
       state.wasHidden = false;
@@ -3467,11 +3615,17 @@ function wireEvents() {
     }
   });
   window.addEventListener("pageshow", (event) => {
+    if (state.user && state.profile) {
+      updateMyPresence(state.db, state.user.uid, state.roomCode || "");
+    }
     if (!event.persisted || !state.roomCode || !state.voiceEngine) return;
     requestWakeLock();
     triggerAudioRecovery("pageshow", false);
   });
   window.addEventListener("online", () => {
+    if (state.user && state.profile) {
+      updateMyPresence(state.db, state.user.uid, state.roomCode || "");
+    }
     if (state.roomCode && state.voiceEngine) {
       triggerAudioRecovery("online", true);
     }
@@ -3491,7 +3645,16 @@ function wireEvents() {
     });
   }
 
+  window.addEventListener("beforeunload", () => {
+    if (!state.roomCode && state.user && state.profile) {
+      markMyPresenceOffline(state.db, state.user.uid);
+    }
+  });
+
   window.addEventListener("pagehide", (event) => {
+    if (!event.persisted && state.user && state.profile) {
+      markMyPresenceOffline(state.db, state.user.uid);
+    }
     if (!event.persisted && state.roomCode && state.user) {
       state.voiceEngine?.shutdown();
     }
