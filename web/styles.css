@@ -71,6 +71,17 @@ html, body {
   white-space: nowrap;
 }
 
+.audio-sink-host {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0.001;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 .ellipsis {
   overflow: hidden;
   text-overflow: ellipsis;

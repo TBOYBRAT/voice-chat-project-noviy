@@ -3,7 +3,7 @@
 // - Background / screen-off survival (Media Session API + silent keep-alive audio + auto-recovery)
 // - Automatic recovery on visibilitychange / pageshow / online / devicechange
 // - Live headphone / Bluetooth / microphone device switching (setSinkId + hot replaceTrack)
-import { VoiceEffectsProcessor } from "./voice-effects.js?v=54";
+import { VoiceEffectsProcessor } from "./voice-effects.js?v=55";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
 const BUILTIN_MIC_RE =
@@ -358,7 +358,10 @@ export class WebRtcVoiceEngine {
     if (!this.isIosDevice) return;
     try {
       if (typeof navigator !== "undefined" && navigator.audioSession) {
-        navigator.audioSession.type = type;
+        // Avoid redundant reassignment: WebKit may briefly reset audio routing on write
+        if (navigator.audioSession.type !== type) {
+          navigator.audioSession.type = type;
+        }
       }
     } catch (_) {
       // ignore unsupported or read-only audioSession
@@ -368,12 +371,25 @@ export class WebRtcVoiceEngine {
   handleVisibilityChange(visibilityState) {
     if (!this.isIosDevice || this.isShuttingDown) return;
     if (visibilityState === "hidden") {
-      // Switch custom-volume peers back to native <audio> before iOS suspends AudioContext
-      this.setIosAudioSessionType("play-and-record");
+      // Fully detach Web Audio GainNodes on background so suspended AudioContext never steals remote streams
+      for (const uid of Array.from(this.remoteAudioGains.keys())) {
+        this.disposeRemoteGain(uid);
+      }
+      const desiredSession = this.hasMicPermission ? "play-and-record" : "playback";
+      this.setIosAudioSessionType(desiredSession);
       this.ensureKeepAlivePlaying();
-      this.syncRemoteGainStates();
+      for (const [remoteUid, el] of this.remoteAudioElements.entries()) {
+        const vol = this.getParticipantVolume(remoteUid);
+        el.muted = vol === 0;
+        el.volume = 1;
+        if (el.paused && el.srcObject) {
+          const p = el.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+      }
     } else {
-      this.setIosAudioSessionType("play-and-record");
+      const desiredSession = this.hasMicPermission ? "play-and-record" : "playback";
+      this.setIosAudioSessionType(desiredSession);
       this.ensureKeepAlivePlaying();
       this.syncRemoteGainStates();
     }
@@ -482,8 +498,10 @@ export class WebRtcVoiceEngine {
   }
 
   unlockAudio() {
-    this.setIosAudioSessionType("play-and-record");
-    this.ensureKeepAlivePlaying();
+    if (this.isIosDevice) {
+      this.setIosAudioSessionType(this.hasMicPermission ? "play-and-record" : "playback");
+      this.ensureKeepAlivePlaying();
+    }
     this.ensureAudioContext();
     return this.refreshRemotePlayback(false);
   }
@@ -533,13 +551,18 @@ export class WebRtcVoiceEngine {
     this.lastError = "";
     this.signalsSent = 0;
     this.signalsReceived = 0;
-    this.setIosAudioSessionType("play-and-record");
     if (this.isIosDevice) {
-      this.setupMediaSession();
-      this.ensureKeepAlivePlaying();
+      // Clear any lingering audioSession state BEFORE getUserMedia so iOS routes cleanly
+      this.setIosAudioSessionType("auto");
     }
     if (requestMic) {
       await this.tryAcquireMic({ deviceId: this.selectedInputId || "" });
+    }
+    if (this.isIosDevice) {
+      // Set play-and-record AFTER mic stream is active (recommended WebKit sequence)
+      this.setIosAudioSessionType(this.hasMicPermission ? "play-and-record" : "playback");
+      this.setupMediaSession();
+      this.ensureKeepAlivePlaying();
     }
     this.ensureAudioContext();
     this.initialized = true;
@@ -725,7 +748,7 @@ export class WebRtcVoiceEngine {
     this.isRecovering = true;
     try {
       // 1. Ensure iOS voice audio session & resume / rebuild AudioContext
-      this.setIosAudioSessionType("play-and-record");
+      this.setIosAudioSessionType(this.hasMicPermission ? "play-and-record" : "playback");
       this.ensureAudioContext();
       if (this.audioCtx?.state === "suspended" || this.audioCtx?.state === "interrupted") {
         try {
@@ -1261,6 +1284,9 @@ export class WebRtcVoiceEngine {
   }
 
   setupRemoteAnalyser(remoteUid, stream) {
+    // Never attach a MediaStreamAudioSourceNode to remote WebRTC streams on iOS so native
+    // <audio> keeps exclusive playback ownership even when AudioContext suspends in background.
+    if (this.isIosDevice) return;
     // On modern browsers, getSynchronizationSources() reads real decoded RTP voice energy directly.
     // Avoid attaching a MediaStreamAudioSourceNode to remote WebRTC streams when unnecessary so
     // the <audio> element retains exclusive ownership of incoming playback on Android/Samsung Chrome.
@@ -1880,8 +1906,20 @@ export class WebRtcVoiceEngine {
       el.playsInline = true;
       el.muted = false;
       el.setAttribute("playsinline", "");
+      el.setAttribute("webkit-playsinline", "");
       el.setAttribute("autoplay", "");
       el.dataset.peerUid = remoteUid;
+      if (this.isIosDevice) {
+        let lastPauseResumeAt = 0;
+        el.addEventListener("pause", () => {
+          if (this.isShuttingDown || !this.initialized || !el.srcObject) return;
+          const now = Date.now();
+          if (now - lastPauseResumeAt < 800) return;
+          lastPauseResumeAt = now;
+          const p = el.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        });
+      }
       this.audioContainer.appendChild(el);
       this.remoteAudioElements.set(remoteUid, el);
     }
@@ -1895,11 +1933,12 @@ export class WebRtcVoiceEngine {
       } catch (_) {}
     }
     if (this.isIosDevice) {
-      this.setIosAudioSessionType("play-and-record");
+      this.setIosAudioSessionType(this.hasMicPermission ? "play-and-record" : "playback");
       this.setupMediaSession();
       this.ensureKeepAlivePlaying();
       const vol = this.getParticipantVolume(remoteUid);
-      if (vol > 0 && vol < 0.99) {
+      const isVisible = typeof document === "undefined" || document.visibilityState === "visible";
+      if (isVisible && vol > 0 && vol < 0.99) {
         this.ensureAudioContext();
         this.setupRemoteGain(remoteUid, stream);
       }
@@ -2387,7 +2426,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v54 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v55 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
@@ -2496,7 +2535,19 @@ export class WebRtcVoiceEngine {
 
     this.stopKeepAlive();
     this.clearMediaSession();
-    this.setIosAudioSessionType("auto");
+    if (this.isIosDevice && typeof navigator !== "undefined" && navigator.audioSession) {
+      try {
+        // Brief playback -> auto kick clears stuck play-and-record quality/routing on iOS
+        navigator.audioSession.type = "playback";
+        setTimeout(() => {
+          try {
+            if (!this.initialized && navigator.audioSession) {
+              navigator.audioSession.type = "auto";
+            }
+          } catch (_) {}
+        }, 80);
+      } catch (_) {}
+    }
 
     if (this.audioCtx) {
       try { this.audioCtx.close(); } catch (_) {}
