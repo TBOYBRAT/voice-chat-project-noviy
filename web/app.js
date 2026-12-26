@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=50";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=50";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=51";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=51";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=50";
+} from "./friends.js?v=51";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;

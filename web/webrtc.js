@@ -3,7 +3,7 @@
 // - Background / screen-off survival (Media Session API + silent keep-alive audio + auto-recovery)
 // - Automatic recovery on visibilitychange / pageshow / online / devicechange
 // - Live headphone / Bluetooth / microphone device switching (setSinkId + hot replaceTrack)
-import { VoiceEffectsProcessor } from "./voice-effects.js?v=50";
+import { VoiceEffectsProcessor } from "./voice-effects.js?v=51";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
 const BUILTIN_MIC_RE = /\b(earpiece|speakerphone|built[- ]?in|internal)\b/i;
@@ -2186,7 +2186,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v50 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v51 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
