@@ -1212,10 +1212,7 @@ input::placeholder { color: var(--text-dim); }
 
 /* Chat — Classic Telegram bubbles */
 .chat-panel {
-  background:
-    radial-gradient(circle at 20% 20%, rgba(130, 2, 32, 0.08), transparent 55%),
-    radial-gradient(circle at 80% 80%, rgba(67, 184, 156, 0.04), transparent 55%),
-    var(--bg);
+  background: var(--bg);
 }
 
 .messages-list {

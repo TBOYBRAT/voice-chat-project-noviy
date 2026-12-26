@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=48";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=48";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=49";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=49";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=48";
+} from "./friends.js?v=49";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -173,14 +173,8 @@ function replacePreviewAvatar(id, displayName, colorIndex, avatarBase64, sizeCla
   current.replaceWith(next);
 }
 
-function peerBadge(participant, isSelf) {
-  if (participant.audioState === "mic_denied") return { label: "Без микрофона", dot: "dot-amber", cls: "" };
-  if (participant.audioState === "reconnecting") return { label: "Переподключение…", dot: "dot-amber", cls: "" };
-  if (participant.audioState === "failed") return { label: "Нет связи", dot: "dot-rose", cls: "" };
-  if (participant.audioState === "connected" || participant.audioState === "muted") {
-    return isSelf ? null : { label: "Подключён", dot: "dot-mint", cls: "mint" };
-  }
-  return { label: "Соединение…", dot: "dot-amber", cls: "" };
+function peerBadge(_participant, _isSelf) {
+  return null;
 }
 
 function makeSvgIcon(width, height, strokeWidth = 2) {
@@ -1279,23 +1273,19 @@ function renderFriends() {
       joinBtn.textContent = "Войти";
       joinBtn.addEventListener("click", () => joinRoomByCode(f.activeRoomCode, f.displayName));
       actions.appendChild(joinBtn);
-    }
-
-    const callBtn = document.createElement("button");
-    callBtn.type = "button";
-    callBtn.className = "btn-friend-call";
-    callBtn.title = f.inRoom ? `Подключиться к ${f.displayName}` : `Позвонить ${f.displayName}`;
-    callBtn.setAttribute("aria-label", f.inRoom ? `Подключиться к ${f.displayName}` : `Позвонить ${f.displayName}`);
-    callBtn.appendChild(makePhoneSvg(16));
-    callBtn.addEventListener("click", async () => {
-      if (state.isBusy) return;
-      if (f.inRoom && f.activeRoomCode) {
-        await joinRoomByCode(f.activeRoomCode, f.displayName);
-      } else {
+    } else {
+      const callBtn = document.createElement("button");
+      callBtn.type = "button";
+      callBtn.className = "btn-friend-call";
+      callBtn.title = `Позвонить ${f.displayName}`;
+      callBtn.setAttribute("aria-label", `Позвонить ${f.displayName}`);
+      callBtn.appendChild(makePhoneSvg(16));
+      callBtn.addEventListener("click", async () => {
+        if (state.isBusy) return;
         await createRoom(f);
-      }
-    });
-    actions.appendChild(callBtn);
+      });
+      actions.appendChild(callBtn);
+    }
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
