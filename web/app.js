@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=56";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=56";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=57";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=57";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=56";
+} from "./friends.js?v=57";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -1888,16 +1888,19 @@ function checkPendingInvitesOffline() {
 
 // --- ROOM OPERATIONS (NO ROOM CODES SHOWN IN UI) ---
 async function createRoom(inviteFriend = null) {
-  if (state.isBusy || !state.user || !state.profile) return;
+  if (state.isBusy || state.isLeaving || !state.user || !state.profile) return;
   const targetFriend = inviteFriend && inviteFriend.uid ? inviteFriend : null;
   const nickname = state.profile.displayName;
   setBanner("home-error", "");
   setBusy(true);
 
   const engine = prepareVoiceEngine(state.user.uid);
-  const micGranted = await engine.start(true);
-
   try {
+    const micGranted = await engine.start(true);
+    if (!state.user || state.isLeaving) {
+      engine.shutdown();
+      return;
+    }
     const uid = state.user.uid;
     let roomCode = generateRoomCode();
     for (let i = 0; i < 6; i++) {
@@ -1974,7 +1977,7 @@ async function createRoom(inviteFriend = null) {
 }
 
 async function joinRoomByCode(rawRoomCode, friendLabel = "") {
-  if (state.isBusy || !state.user || !state.profile) return;
+  if (state.isBusy || state.isLeaving || !state.user || !state.profile) return;
   const roomCode = String(rawRoomCode || "").trim().toUpperCase();
   if (!isValidRoomCode(roomCode)) {
     setBanner("home-error", "Эта комната больше недоступна.");
@@ -1985,9 +1988,12 @@ async function joinRoomByCode(rawRoomCode, friendLabel = "") {
   setBusy(true);
 
   const engine = prepareVoiceEngine(state.user.uid, roomCode);
-  const micGranted = await engine.start(true);
-
   try {
+    const micGranted = await engine.start(true);
+    if (!state.user || state.isLeaving) {
+      engine.shutdown();
+      return;
+    }
     const uid = state.user.uid;
     const roomRef = doc(state.db, "rooms", roomCode);
     const snap = await getDoc(roomRef);
@@ -2159,6 +2165,7 @@ function enterRoomScreen(roomCode, engine) {
   state.roomCode = roomCode;
   state.voiceEngine = engine;
   engine.roomCode = roomCode;
+  engine.setupMediaSession?.();
   state.handledSignalIds.clear();
   state.invitedRecently.clear();
   state.sentInvites = [];

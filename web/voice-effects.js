@@ -186,7 +186,7 @@ export class VoiceEffectsProcessor {
     this.disposeGraph();
     this.currentEffect = effectId || "normal";
 
-    if (this.currentEffect === "normal" || !rawStream || !this.ctx) {
+    if (this.currentEffect === "normal" || !rawStream || !this.ctx || this.ctx.state === "closed") {
       return null;
     }
 

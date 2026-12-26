@@ -3,7 +3,7 @@
 // - Background / screen-off survival (Media Session API + silent keep-alive audio + auto-recovery)
 // - Automatic recovery on visibilitychange / pageshow / online / devicechange
 // - Live headphone / Bluetooth / microphone device switching (setSinkId + hot replaceTrack)
-import { VoiceEffectsProcessor } from "./voice-effects.js?v=56";
+import { VoiceEffectsProcessor } from "./voice-effects.js?v=57";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
 const BUILTIN_MIC_RE =
@@ -238,8 +238,10 @@ export class WebRtcVoiceEngine {
     this.knownHeadsetInputIds = new Set();
     this.signalQueues = new Map();
     this.mediaSessionActive = false;
+    this.mediaSessionTitle = "";
     this.keepAliveEl = null;
     this.keepAliveUrl = "";
+    this.androidKeepAlivePrimed = false;
     this.boundDeviceChange = () => this.handleDeviceChange();
   }
 
@@ -324,7 +326,8 @@ export class WebRtcVoiceEngine {
   setupMediaSession() {
     try {
       if (!("mediaSession" in navigator)) return;
-      if (!this.mediaSessionActive) {
+      const nextTitle = this.roomCode ? `Комната ${this.roomCode}` : "Голосовая комната";
+      if (!this.mediaSessionActive || this.mediaSessionTitle !== nextTitle) {
         if (typeof MediaMetadata === "function") {
           const resolveIcon = (relPath) => {
             try {
@@ -335,7 +338,7 @@ export class WebRtcVoiceEngine {
             return relPath;
           };
           navigator.mediaSession.metadata = new MediaMetadata({
-            title: this.roomCode ? `Комната ${this.roomCode}` : "Голосовая комната",
+            title: nextTitle,
             artist: "Webber",
             artwork: [
               { src: resolveIcon("./assets/icon-tboycall-192.png"), sizes: "192x192", type: "image/png" },
@@ -343,11 +346,12 @@ export class WebRtcVoiceEngine {
             ],
           });
         }
-        if (typeof navigator.mediaSession.setActionHandler === "function") {
+        if (!this.mediaSessionActive && typeof navigator.mediaSession.setActionHandler === "function") {
           navigator.mediaSession.setActionHandler("play", () => {
             this.unlockAudio();
           });
         }
+        this.mediaSessionTitle = nextTitle;
         this.mediaSessionActive = true;
       }
       navigator.mediaSession.playbackState = "playing";
@@ -358,6 +362,7 @@ export class WebRtcVoiceEngine {
 
   clearMediaSession() {
     this.mediaSessionActive = false;
+    this.mediaSessionTitle = "";
     try {
       if (!("mediaSession" in navigator)) return;
       if (typeof navigator.mediaSession.setActionHandler === "function") {
@@ -459,6 +464,7 @@ export class WebRtcVoiceEngine {
       const p = el.play();
       if (p && typeof p.then === "function") {
         p.then(() => {
+          this.androidKeepAlivePrimed = true;
           const isVisible =
             typeof document === "undefined" || document.visibilityState === "visible";
           if (!this.isIosDevice && isVisible && this.keepAliveEl === el) {
@@ -489,6 +495,7 @@ export class WebRtcVoiceEngine {
   }
 
   stopKeepAlive() {
+    this.androidKeepAlivePrimed = false;
     if (this.keepAliveEl) {
       try {
         this.keepAliveEl.pause();
@@ -563,6 +570,9 @@ export class WebRtcVoiceEngine {
     if (this.isIosDevice) {
       this.setIosAudioSessionType(this.hasMicPermission ? "play-and-record" : "playback");
       this.ensureKeepAlivePlaying();
+    } else if (!this.androidKeepAlivePrimed) {
+      const isVisible = typeof document === "undefined" || document.visibilityState === "visible";
+      if (isVisible) this.primeAndroidKeepAlive();
     }
     this.ensureAudioContext();
     return this.refreshRemotePlayback(false);
@@ -616,20 +626,29 @@ export class WebRtcVoiceEngine {
     if (this.isIosDevice) {
       // Clear any lingering audioSession state BEFORE getUserMedia so iOS routes cleanly
       this.setIosAudioSessionType("auto");
+    } else {
+      // Prime keep-alive synchronously inside the user gesture BEFORE awaiting mic prompt
+      this.primeAndroidKeepAlive();
     }
     if (requestMic) {
       await this.tryAcquireMic({ deviceId: this.selectedInputId || "" });
     }
+    if (this.isShuttingDown) return false;
     if (this.isIosDevice) {
       // Set play-and-record AFTER mic stream is active (recommended WebKit sequence)
       this.setIosAudioSessionType(this.hasMicPermission ? "play-and-record" : "playback");
       this.setupMediaSession();
       this.ensureKeepAlivePlaying();
     } else {
-      // Activate MediaSession immediately on Android and gesture-unlock the background-only keep-alive
+      // Activate MediaSession immediately on Android
       this.setupMediaSession();
-      this.primeAndroidKeepAlive();
-      if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      const isVisible = typeof document === "undefined" || document.visibilityState === "visible";
+      if (
+        requestMic &&
+        isVisible &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "default"
+      ) {
         try {
           const req = Notification.requestPermission();
           if (req && typeof req.catch === "function") req.catch(() => {});
@@ -641,6 +660,7 @@ export class WebRtcVoiceEngine {
     this.setMuted(!this.hasMicPermission);
 
     const initialDevices = await this.listAudioDevices();
+    if (this.isShuttingDown) return false;
     // Clean up any built-in mic ID persisted by an older build so Bluetooth auto-switch stays active
     if (
       !this.isIosDevice &&
@@ -1174,6 +1194,13 @@ export class WebRtcVoiceEngine {
         } else {
           throw err;
         }
+      }
+
+      if (this.isShuttingDown) {
+        stream.getTracks().forEach((t) => {
+          try { t.stop(); } catch (_) {}
+        });
+        return false;
       }
 
       const oldStream = this.localStream;
@@ -2498,7 +2525,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v56 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v57 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
