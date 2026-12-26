@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=58";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=58";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=59";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=59";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=58";
+} from "./friends.js?v=59";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -456,122 +456,6 @@ function getEffectIconSvg(iconKey) {
 }
 
 // Register PWA service worker
-const CALL_NOTIFICATION_TAG = "webber-active-call";
-let lastCallNotificationSig = "";
-let callNotificationInFlight = false;
-let callNotificationQueuedForce = false;
-
-function getCallNotificationSnapshot() {
-  const engine = state.voiceEngine;
-  if (!state.roomCode || !engine || state.isLeaving) return null;
-
-  let statusLabel = "Подключение…";
-  if (state.signalingStatus === "error") {
-    statusLabel = "Потеря связи";
-  } else if (state.peerHealth?.iceBlocked) {
-    statusLabel = "Сеть блокирует звук";
-  } else if (state.peerHealth?.reconnecting > 0) {
-    statusLabel = "Переподключение…";
-  } else if (!engine.hasMicPermission) {
-    statusLabel = "Режим слушателя";
-  } else if (state.signalingStatus !== "connected") {
-    statusLabel = "Подключение…";
-  } else if (state.peerHealth?.total > 0 && state.peerHealth.connected < state.peerHealth.total) {
-    statusLabel = "Соединение…";
-  } else {
-    statusLabel = "Подключено";
-  }
-
-  const count = Math.max(1, state.participants?.length || 1);
-  const micText = !engine.hasMicPermission
-    ? "Микрофон недоступен"
-    : engine.isMuted
-      ? "Микрофон выключен"
-      : "Микрофон включён";
-  const title = `Webber · ${statusLabel}`;
-  const body = `В комнате (${count}/${MAX_ROOM_PARTICIPANTS}) · ${micText}`;
-  const actions = [
-    ...(engine.hasMicPermission
-      ? [
-          {
-            action: "toggle-mic",
-            title: engine.isMuted ? "Вкл. микрофон" : "Выкл. микрофон",
-          },
-        ]
-      : []),
-    { action: "hangup", title: "Отбой" },
-  ];
-  const sig = `${state.roomCode}|${title}|${body}|${engine.hasMicPermission}|${engine.isMuted}`;
-  return { roomCode: state.roomCode, title, body, actions, sig };
-}
-
-async function closeCallNotification() {
-  lastCallNotificationSig = "";
-  callNotificationQueuedForce = false;
-  if (!("serviceWorker" in navigator)) return;
-  try {
-    const reg = await navigator.serviceWorker.getRegistration();
-    if (!reg || typeof reg.getNotifications !== "function") return;
-    const items = await reg.getNotifications({ tag: CALL_NOTIFICATION_TAG });
-    for (const n of items) {
-      try { n.close(); } catch (_) {}
-    }
-  } catch (_) {}
-}
-
-async function syncCallNotification({ force = false } = {}) {
-  if (!("serviceWorker" in navigator) || typeof Notification === "undefined") return;
-  if (Notification.permission !== "granted") return;
-
-  const snap = getCallNotificationSnapshot();
-  if (!snap) {
-    closeCallNotification();
-    return;
-  }
-  if (!force && snap.sig === lastCallNotificationSig) return;
-  if (callNotificationInFlight) {
-    if (force) callNotificationQueuedForce = true;
-    return;
-  }
-
-  callNotificationInFlight = true;
-  try {
-    const reg =
-      (await navigator.serviceWorker.getRegistration()) || (await navigator.serviceWorker.ready);
-    if (!reg || typeof reg.showNotification !== "function") return;
-    // Re-check room state after awaiting serviceWorker registration
-    if (!state.roomCode || state.roomCode !== snap.roomCode || state.isLeaving) {
-      closeCallNotification();
-      return;
-    }
-    const baseOptions = {
-      body: snap.body,
-      tag: CALL_NOTIFICATION_TAG,
-      renotify: false,
-      silent: true,
-      requireInteraction: true,
-      icon: "./assets/icon-tboycall-192.png",
-      badge: "./assets/spider-mark.png",
-      data: { roomCode: snap.roomCode },
-    };
-    try {
-      await reg.showNotification(snap.title, { ...baseOptions, actions: snap.actions });
-    } catch (_) {
-      // Fallback for browsers that reject notification actions (e.g. Safari/iOS PWA)
-      await reg.showNotification(snap.title, baseOptions);
-    }
-    lastCallNotificationSig = snap.sig;
-  } catch (_) {
-    // ignore unsupported environments
-  } finally {
-    callNotificationInFlight = false;
-    if (callNotificationQueuedForce) {
-      callNotificationQueuedForce = false;
-      syncCallNotification({ force: true });
-    }
-  }
-}
-
 if ("serviceWorker" in navigator) {
   let swReloading = false;
   const hadController = Boolean(navigator.serviceWorker.controller);
@@ -581,30 +465,10 @@ if ("serviceWorker" in navigator) {
       window.location.reload();
     }
   });
-  navigator.serviceWorker.addEventListener("message", (event) => {
-    const data = event?.data;
-    if (!data || data.type !== "webber-notif-action") return;
-    if (data.action === "toggle-mic") {
-      if (!state.roomCode || !state.voiceEngine || !state.voiceEngine.hasMicPermission) return;
-      state.voiceEngine.setMuted(!state.voiceEngine.isMuted);
-      updateMicControlsUI();
-      updateAudioStateInFirestore();
-      syncCallNotification({ force: true });
-    } else if (data.action === "hangup") {
-      if (!state.roomCode || state.isLeaving) {
-        closeCallNotification();
-        return;
-      }
-      leaveRoomCleanly();
-    }
-  });
   window.addEventListener("load", () => {
     navigator.serviceWorker
       .register("./sw.js", { updateViaCache: "none" })
-      .then((reg) => {
-        reg.update().catch(() => {});
-        if (state.roomCode) syncCallNotification({ force: true });
-      })
+      .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   });
 }
@@ -2294,11 +2158,6 @@ function prepareVoiceEngine(uid, roomCode = "") {
     onNotice: (msg) => {
       if (msg) showToast(msg);
     },
-    onNotificationPermission: (perm) => {
-      if (perm === "granted") {
-        syncCallNotification({ force: true });
-      }
-    },
   });
 }
 
@@ -2401,7 +2260,6 @@ function startRoomListeners(roomCode) {
         if (tabLabel) tabLabel.textContent = "Участники";
         renderParticipants();
         checkPendingInvitesOffline();
-        syncCallNotification();
         if (!$("modal-invite-friends").classList.contains("hidden")) {
           renderInviteFriendsModal();
         }
@@ -2652,7 +2510,6 @@ function updateRoomStatusUI() {
   if (dot) dot.className = `status-dot ${dotCls}`;
   const pill = $("room-status-pill");
   if (pill) pill.classList.toggle("mint", pillMint);
-  syncCallNotification();
 }
 
 // --- WAKE LOCK ---
@@ -3438,7 +3295,6 @@ function showClosedModal(reason) {
   finalizeCallHistoryIfActive();
   $("modal-closed-body").textContent = reason;
   $("modal-closed").classList.remove("hidden");
-  closeCallNotification();
 }
 
 function cleanupRoomLocalOnly() {
@@ -3472,7 +3328,6 @@ function cleanupRoomLocalOnly() {
   state.peerHealth = { total: 0, connected: 0, reconnecting: 0 };
   state.audioDevices = null;
   releaseWakeLock();
-  closeCallNotification();
   $("modal-voice-fx")?.classList.add("hidden");
   $("modal-audio-settings")?.classList.add("hidden");
   $("modal-invite-friends")?.classList.add("hidden");

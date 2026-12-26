@@ -3,7 +3,7 @@
 // - Background / screen-off survival (Media Session API + silent keep-alive audio + auto-recovery)
 // - Automatic recovery on visibilitychange / pageshow / online / devicechange
 // - Live headphone / Bluetooth / microphone device switching (setSinkId + hot replaceTrack)
-import { VoiceEffectsProcessor } from "./voice-effects.js?v=58";
+import { VoiceEffectsProcessor } from "./voice-effects.js?v=59";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
 const BUILTIN_MIC_RE =
@@ -168,7 +168,6 @@ export class WebRtcVoiceEngine {
     onDevicesChanged,
     onPeerHealthChange,
     onNotice,
-    onNotificationPermission,
   }) {
     this.myUid = myUid;
     this.roomCode = roomCode || "";
@@ -181,7 +180,6 @@ export class WebRtcVoiceEngine {
     this.onDevicesChanged = onDevicesChanged;
     this.onPeerHealthChange = onPeerHealthChange;
     this.onNotice = onNotice;
-    this.onNotificationPermission = onNotificationPermission;
 
     this.isIosDevice = detectIosDevice();
     const saved = loadDevicePrefs();
@@ -644,24 +642,6 @@ export class WebRtcVoiceEngine {
     } else {
       // Activate MediaSession immediately on Android
       this.setupMediaSession();
-      const isVisible = typeof document === "undefined" || document.visibilityState === "visible";
-      if (
-        requestMic &&
-        isVisible &&
-        typeof Notification !== "undefined" &&
-        Notification.permission === "default"
-      ) {
-        try {
-          const req = Notification.requestPermission();
-          if (req && typeof req.then === "function") {
-            req
-              .then((perm) => {
-                if (!this.isShuttingDown) this.onNotificationPermission?.(perm);
-              })
-              .catch(() => {});
-          }
-        } catch (_) {}
-      }
     }
     this.ensureAudioContext();
     this.initialized = true;
@@ -2533,7 +2513,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v58 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v59 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

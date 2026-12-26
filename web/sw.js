@@ -1,13 +1,13 @@
-const CACHE_NAME = "voice-room-web-v58";
+const CACHE_NAME = "voice-room-web-v59";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=58",
-  "./app.js?v=58",
-  "./friends.js?v=58",
-  "./webrtc.js?v=58",
-  "./voice-effects.js?v=58",
-  "./assets/spider-mark.png?v=58",
+  "./styles.css?v=59",
+  "./app.js?v=59",
+  "./friends.js?v=59",
+  "./webrtc.js?v=59",
+  "./voice-effects.js?v=59",
+  "./assets/spider-mark.png?v=59",
   "./assets/favicon-64.png?v=41",
   "./assets/apple-touch-icon.png?v=41",
   "./assets/icon-tboycall-192.png?v=41",
@@ -65,31 +65,5 @@ self.addEventListener("fetch", (event) => {
         return resp;
       })
       .catch(() => caches.match(req))
-  );
-});
-
-self.addEventListener("notificationclick", (event) => {
-  const action = event.action || "";
-  if (action === "hangup") {
-    event.notification.close();
-  }
-  event.waitUntil(
-    self.clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientsList) => {
-        const target = clientsList.find((c) => "focus" in c) || null;
-        if (target) {
-          if (action !== "toggle-mic" && action !== "hangup") {
-            target.focus().catch(() => {});
-          }
-          if (action === "toggle-mic" || action === "hangup") {
-            target.postMessage({ type: "webber-notif-action", action });
-          }
-          return;
-        }
-        if (action !== "hangup" && self.clients.openWindow) {
-          return self.clients.openWindow("./");
-        }
-      })
   );
 });
