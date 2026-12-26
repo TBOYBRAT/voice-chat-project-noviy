@@ -3,7 +3,7 @@
 // - Background / screen-off survival (Media Session API + silent keep-alive audio + auto-recovery)
 // - Automatic recovery on visibilitychange / pageshow / online / devicechange
 // - Live headphone / Bluetooth / microphone device switching (setSinkId + hot replaceTrack)
-import { VoiceEffectsProcessor } from "./voice-effects.js?v=55";
+import { VoiceEffectsProcessor } from "./voice-effects.js?v=56";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
 const BUILTIN_MIC_RE =
@@ -22,8 +22,8 @@ function isHeadsetLabel(label) {
   return HEADSET_LABEL_RE.test(label);
 }
 
-// Tiny valid 8 kHz 16-bit mono WAV used strictly on iOS to keep background WebRTC calls alive
-// (Android/Samsung Chrome intentionally never plays this to avoid STREAM_MUSIC focus conflicts).
+// Tiny valid 8 kHz 16-bit mono WAV used on iOS (always active during call) and on Android
+// ONLY while backgrounded (hidden) so foreground Samsung/Android stays pure STREAM_VOICE_CALL.
 function createIosKeepAliveWavUrl() {
   try {
     if (typeof Blob === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
@@ -83,8 +83,8 @@ function saveDevicePrefs(inputId, outputId) {
   }
 }
 
-// Note: Synthetic looping WAV keep-alive removed intentionally because on
-// Samsung/Android Chrome it forces STREAM_MUSIC audio focus and can silence WebRTC calls.
+// Note: On Android/Samsung Chrome, keep-alive WAV stays paused in the foreground
+// so WebRTC keeps pure STREAM_VOICE_CALL routing, and only plays while hidden.
 
 function detectIosDevice() {
   if (typeof navigator === "undefined") return false;
@@ -320,23 +320,37 @@ export class WebRtcVoiceEngine {
     );
   }
 
-  // --- MEDIA SESSION (delayed until a peer actually connects so audio mode is untouched during handshake) ---
+  // --- MEDIA SESSION (keeps system media notification & background process active) ---
   setupMediaSession() {
     try {
-      if (this.mediaSessionActive || !("mediaSession" in navigator)) return;
-      if (typeof MediaMetadata === "function") {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: this.roomCode ? `Комната ${this.roomCode}` : "Голосовая комната",
-          artist: "Webber",
-        });
+      if (!("mediaSession" in navigator)) return;
+      if (!this.mediaSessionActive) {
+        if (typeof MediaMetadata === "function") {
+          const resolveIcon = (relPath) => {
+            try {
+              if (typeof window !== "undefined" && window.location?.href) {
+                return new URL(relPath, window.location.href).href;
+              }
+            } catch (_) {}
+            return relPath;
+          };
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: this.roomCode ? `Комната ${this.roomCode}` : "Голосовая комната",
+            artist: "Webber",
+            artwork: [
+              { src: resolveIcon("./assets/icon-tboycall-192.png"), sizes: "192x192", type: "image/png" },
+              { src: resolveIcon("./assets/icon-tboycall-512.png"), sizes: "512x512", type: "image/png" },
+            ],
+          });
+        }
+        if (typeof navigator.mediaSession.setActionHandler === "function") {
+          navigator.mediaSession.setActionHandler("play", () => {
+            this.unlockAudio();
+          });
+        }
+        this.mediaSessionActive = true;
       }
       navigator.mediaSession.playbackState = "playing";
-      if (typeof navigator.mediaSession.setActionHandler === "function") {
-        navigator.mediaSession.setActionHandler("play", () => {
-          this.unlockAudio();
-        });
-      }
-      this.mediaSessionActive = true;
     } catch (_) {
       // ignore unsupported MediaSession quirks
     }
@@ -369,7 +383,28 @@ export class WebRtcVoiceEngine {
   }
 
   handleVisibilityChange(visibilityState) {
-    if (!this.isIosDevice || this.isShuttingDown) return;
+    if (this.isShuttingDown) return;
+    if (!this.isIosDevice) {
+      if (visibilityState === "hidden") {
+        if (!this.initialized) return;
+        this.setupMediaSession();
+        this.ensureKeepAlivePlaying(true);
+        for (const [remoteUid, el] of this.remoteAudioElements.entries()) {
+          const vol = this.getParticipantVolume(remoteUid);
+          el.muted = vol === 0;
+          if (el.paused && el.srcObject) {
+            const p = el.play();
+            if (p && typeof p.catch === "function") p.catch(() => {});
+          }
+        }
+      } else if (this.keepAliveEl && !this.keepAliveEl.paused) {
+        // Return Android foreground to pure WebRTC STREAM_VOICE_CALL
+        try {
+          this.keepAliveEl.pause();
+        } catch (_) {}
+      }
+      return;
+    }
     if (visibilityState === "hidden") {
       // Fully detach Web Audio GainNodes on background so suspended AudioContext never steals remote streams
       for (const uid of Array.from(this.remoteAudioGains.keys())) {
@@ -395,30 +430,57 @@ export class WebRtcVoiceEngine {
     }
   }
 
-  ensureKeepAlivePlaying() {
-    // Strictly iOS-only: Android/Samsung Chrome must never play a synthetic keep-alive WAV.
-    if (!this.isIosDevice || this.isShuttingDown) return;
+  ensureKeepAliveElement() {
+    if (this.keepAliveEl) return this.keepAliveEl;
+    if (!this.keepAliveUrl) {
+      this.keepAliveUrl = createIosKeepAliveWavUrl();
+    }
+    if (!this.keepAliveUrl || typeof document === "undefined" || !this.audioContainer) return null;
+    const el = document.createElement("audio");
+    el.src = this.keepAliveUrl;
+    el.loop = true;
+    el.preload = "auto";
+    el.playsInline = true;
+    el.muted = false;
+    el.volume = this.isIosDevice ? 0.05 : 0.01;
+    el.setAttribute("playsinline", "");
+    el.setAttribute("aria-hidden", "true");
+    el.dataset.keepAlive = this.isIosDevice ? "ios" : "android-bg";
+    this.audioContainer.appendChild(el);
+    this.keepAliveEl = el;
+    return el;
+  }
+
+  primeAndroidKeepAlive() {
+    if (this.isIosDevice || this.isShuttingDown) return;
     try {
-      if (!this.keepAliveEl) {
-        if (!this.keepAliveUrl) {
-          this.keepAliveUrl = createIosKeepAliveWavUrl();
-        }
-        if (!this.keepAliveUrl || typeof document === "undefined" || !this.audioContainer) return;
-        const el = document.createElement("audio");
-        el.src = this.keepAliveUrl;
-        el.loop = true;
-        el.preload = "auto";
-        el.playsInline = true;
-        el.muted = false;
-        el.volume = 0.05;
-        el.setAttribute("playsinline", "");
-        el.setAttribute("aria-hidden", "true");
-        el.dataset.keepAlive = "ios";
-        this.audioContainer.appendChild(el);
-        this.keepAliveEl = el;
+      const el = this.ensureKeepAliveElement();
+      if (!el) return;
+      const p = el.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          const isVisible =
+            typeof document === "undefined" || document.visibilityState === "visible";
+          if (!this.isIosDevice && isVisible && this.keepAliveEl === el) {
+            try {
+              el.pause();
+            } catch (_) {}
+          }
+        }).catch(() => {});
       }
-      if (this.keepAliveEl.paused) {
-        const p = this.keepAliveEl.play();
+    } catch (_) {
+      // ignore autoplay quirks until next user gesture
+    }
+  }
+
+  ensureKeepAlivePlaying(allowAndroidBg = false) {
+    // On Android, keep-alive plays ONLY when explicitly triggered while backgrounded.
+    if (this.isShuttingDown || (!this.isIosDevice && !allowAndroidBg)) return;
+    try {
+      const el = this.ensureKeepAliveElement();
+      if (!el) return;
+      if (el.paused) {
+        const p = el.play();
         if (p && typeof p.catch === "function") p.catch(() => {});
       }
     } catch (_) {
@@ -563,6 +625,16 @@ export class WebRtcVoiceEngine {
       this.setIosAudioSessionType(this.hasMicPermission ? "play-and-record" : "playback");
       this.setupMediaSession();
       this.ensureKeepAlivePlaying();
+    } else {
+      // Activate MediaSession immediately on Android and gesture-unlock the background-only keep-alive
+      this.setupMediaSession();
+      this.primeAndroidKeepAlive();
+      if (typeof Notification !== "undefined" && Notification.permission === "default") {
+        try {
+          const req = Notification.requestPermission();
+          if (req && typeof req.catch === "function") req.catch(() => {});
+        } catch (_) {}
+      }
     }
     this.ensureAudioContext();
     this.initialized = true;
@@ -2426,7 +2498,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v55 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v56 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }
