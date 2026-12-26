@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=51";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=51";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=52";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=52";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=51";
+} from "./friends.js?v=52";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -90,6 +90,9 @@ function showScreen(name) {
   Object.entries(screens).forEach(([key, el]) => {
     if (el) el.classList.toggle("hidden", key !== name);
   });
+  try {
+    window.scrollTo(0, 0);
+  } catch (_) {}
 }
 
 let toastTimer = null;
@@ -2850,7 +2853,7 @@ async function triggerAudioRecovery(reason = "manual", forceIceRestart = true) {
   if (forceIceRestart) showToast("Восстанавливаем звук…");
   const ok = await state.voiceEngine.recoverAudio(reason, {
     forceIceRestart,
-    forceRebind: true,
+    forceRebind: forceIceRestart,
   });
   sendHeartbeatNow(state.roomCode);
   updateAudioHealthUI();
@@ -3598,12 +3601,21 @@ function wireEvents() {
     if (e.key === "Escape") closeTopmostModal();
   });
 
+  let lastTouchUnlockAt = 0;
   document.addEventListener(
     "touchend",
-    () => {
-      if (state.roomCode && state.voiceEngine) {
-        state.voiceEngine.unlockAudio();
+    (e) => {
+      if (!state.roomCode || !state.voiceEngine) return;
+      // Never interfere with modal/sheet taps on iOS (e.g. Отмена / Выйти in #modal-leave)
+      if (e.target && typeof e.target.closest === "function" && e.target.closest(".modal")) return;
+      const now = Date.now();
+      if (now - lastTouchUnlockAt < 1500) return;
+      const bannerVisible = !$("room-audio-unlock-banner")?.classList.contains("hidden");
+      if (!bannerVisible && state.voiceEngine.needsAudioUnlock && !state.voiceEngine.needsAudioUnlock()) {
+        return;
       }
+      lastTouchUnlockAt = now;
+      state.voiceEngine.unlockAudio();
     },
     { passive: true }
   );
@@ -3612,6 +3624,7 @@ function wireEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       state.wasHidden = true;
+      state.voiceEngine?.handleVisibilityChange?.("hidden");
       if ((!state.roomCode || state.isLeaving) && state.user && state.profile) {
         flushPresenceOfflineNow();
       }
@@ -3626,6 +3639,7 @@ function wireEvents() {
       }
       return;
     }
+    state.voiceEngine?.handleVisibilityChange?.("visible");
     updateMyPresence(state.db, state.user.uid, state.roomCode);
     requestWakeLock();
     if (state.wasHidden) {

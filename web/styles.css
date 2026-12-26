@@ -255,6 +255,7 @@ html, body {
   cursor: pointer;
   transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .btn:active { transform: scale(0.97); }
@@ -306,6 +307,7 @@ html, body {
   flex-shrink: 0;
   transition: background 0.14s ease, color 0.14s ease;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 .icon-btn:hover { background: var(--panel-high); color: var(--text); }
@@ -353,7 +355,7 @@ input[type="search"] {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-body);
-  font-size: 0.94rem;
+  font-size: 16px;
   outline: none;
   transition: border-color 0.15s ease;
 }
@@ -472,9 +474,13 @@ input::placeholder { color: var(--text-dim); }
 
 /* Midnight Black Hub Home Shell */
 .screen-tg {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   justify-content: center;
-  height: 100dvh;
   overflow: hidden;
   padding-bottom: 0;
   background: #141414;
@@ -484,7 +490,8 @@ input::placeholder { color: var(--text-dim); }
   position: relative;
   width: 100%;
   max-width: 600px;
-  min-height: 100dvh;
+  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -651,7 +658,7 @@ input::placeholder { color: var(--text-dim); }
   border-radius: 0;
   background: transparent;
   color: #F2F2F2;
-  font-size: 0.9rem;
+  font-size: 16px;
 }
 
 .tg-search-bar input[type="search"]::placeholder {
@@ -704,6 +711,7 @@ input::placeholder { color: var(--text-dim); }
   cursor: pointer;
   transition: color 0.15s ease;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 .tg-hub-tab:hover { color: #D8D8D8; }
 .tg-hub-tab.active { color: #F5F5F5; }
@@ -720,7 +728,9 @@ input::placeholder { color: var(--text-dim); }
 
 .tg-scroll {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding-bottom: 88px;
 }
 
@@ -1025,23 +1035,33 @@ input::placeholder { color: var(--text-dim); }
 
 /* Room Screen (Telegram Voice Chat) */
 .screen-room {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   display: flex;
   justify-content: center;
-  height: 100dvh;
   overflow: hidden;
   padding-bottom: 0;
+  background: var(--bg);
 }
 
 .room-shell {
   width: 100%;
   max-width: 900px;
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  overflow: hidden;
 }
 
 .room-topbar {
+  position: relative;
+  top: auto;
+  flex-shrink: 0;
   padding: 6px 10px 6px 14px;
   min-height: 46px;
 }
@@ -1107,6 +1127,7 @@ input::placeholder { color: var(--text-dim); }
   position: relative;
   cursor: pointer;
   transition: color 0.14s ease;
+  touch-action: manipulation;
 }
 
 .tg-tab.active { color: var(--accent); }
@@ -1139,7 +1160,9 @@ input::placeholder { color: var(--text-dim); }
 
 .participants-list {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--panel);
 }
 
@@ -1217,7 +1240,9 @@ input::placeholder { color: var(--text-dim); }
 
 .messages-list {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1361,6 +1386,7 @@ input::placeholder { color: var(--text-dim); }
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 .dock-circle:active { transform: scale(0.93); }
 
@@ -1397,7 +1423,8 @@ input::placeholder { color: var(--text-dim); }
   align-items: center;
   justify-content: center;
   padding: 16px;
-  z-index: 50;
+  z-index: 60;
+  touch-action: manipulation;
 }
 
 .modal-sheet-wrap {
@@ -1416,7 +1443,9 @@ input::placeholder { color: var(--text-dim); }
   flex-direction: column;
   gap: 14px;
   max-height: 86dvh;
+  max-height: min(86vh, 86dvh);
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .modal-sheet {
