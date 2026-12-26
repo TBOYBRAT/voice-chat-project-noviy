@@ -3,17 +3,61 @@
 // - Background / screen-off survival (Media Session API + silent keep-alive audio + auto-recovery)
 // - Automatic recovery on visibilitychange / pageshow / online / devicechange
 // - Live headphone / Bluetooth / microphone device switching (setSinkId + hot replaceTrack)
-import { VoiceEffectsProcessor } from "./voice-effects.js?v=53";
+import { VoiceEffectsProcessor } from "./voice-effects.js?v=54";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
 const BUILTIN_MIC_RE =
   /\b(earpiece|receiver|speakerphone|speaker|built[- ]?in|internal|iphone|ipad|ipod|default|communications)\b|приемник|приёмник|динамик|телефон|встроенн|по умолчанию/i;
+const REAL_EXTERNAL_HEADSET_RE =
+  /\b(bluetooth|airpods|earpods|beats|buds|earbud|earbuds|earphone|earphones|headphones|headphone|wireless|usb|wired|hands[- ]?free|carplay)\b|наушник|блютуз/i;
 const HEADSET_LABEL_RE =
-  /\b(bluetooth|airpods|earpods|beats|buds|earbud|earbuds|earphone|earphones|headphones|headphone|headset|wireless|usb|wired|hands[- ]?free|carplay)\b|наушник|блютуз|гарнитур/i;
+  /\b(bluetooth|airpods|earpods|beats|buds|earbud|earbuds|earphone|earphones|headphones|headphone|wireless|usb|wired|hands[- ]?free|carplay)\b|наушник|блютуз|гарнитур/i;
 
 function isHeadsetLabel(label) {
   if (!label) return false;
+  // Exclude built-in phone paths such as Android's "Headset earpiece" or iOS "Приемник"
+  if (BUILTIN_MIC_RE.test(label) && !REAL_EXTERNAL_HEADSET_RE.test(label)) {
+    return false;
+  }
   return HEADSET_LABEL_RE.test(label);
+}
+
+// Tiny valid 8 kHz 16-bit mono WAV used strictly on iOS to keep background WebRTC calls alive
+// (Android/Samsung Chrome intentionally never plays this to avoid STREAM_MUSIC focus conflicts).
+function createIosKeepAliveWavUrl() {
+  try {
+    if (typeof Blob === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      return "";
+    }
+    const sampleRate = 8000;
+    const numSamples = sampleRate; // 1 second loop
+    const dataBytes = numSamples * 2;
+    const buffer = new ArrayBuffer(44 + dataBytes);
+    const view = new DataView(buffer);
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataBytes, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, dataBytes, true);
+    // ±1 LSB (-90 dBFS, inaudible) so iOS CoreAudio never optimizes the loop away as dead silence
+    for (let i = 0; i < numSamples; i++) {
+      view.setInt16(44 + i * 2, i % 2 === 0 ? 1 : -1, true);
+    }
+    return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+  } catch (_) {
+    return "";
+  }
 }
 
 function loadDevicePrefs() {
@@ -194,6 +238,8 @@ export class WebRtcVoiceEngine {
     this.knownHeadsetInputIds = new Set();
     this.signalQueues = new Map();
     this.mediaSessionActive = false;
+    this.keepAliveEl = null;
+    this.keepAliveUrl = "";
     this.boundDeviceChange = () => this.handleDeviceChange();
   }
 
@@ -324,19 +370,64 @@ export class WebRtcVoiceEngine {
     if (visibilityState === "hidden") {
       // Switch custom-volume peers back to native <audio> before iOS suspends AudioContext
       this.setIosAudioSessionType("play-and-record");
+      this.ensureKeepAlivePlaying();
       this.syncRemoteGainStates();
     } else {
       this.setIosAudioSessionType("play-and-record");
+      this.ensureKeepAlivePlaying();
       this.syncRemoteGainStates();
     }
   }
 
   ensureKeepAlivePlaying() {
-    // Intentionally no-op: real WebRTC audio keeps the call active without audio-focus conflicts.
+    // Strictly iOS-only: Android/Samsung Chrome must never play a synthetic keep-alive WAV.
+    if (!this.isIosDevice || this.isShuttingDown) return;
+    try {
+      if (!this.keepAliveEl) {
+        if (!this.keepAliveUrl) {
+          this.keepAliveUrl = createIosKeepAliveWavUrl();
+        }
+        if (!this.keepAliveUrl || typeof document === "undefined" || !this.audioContainer) return;
+        const el = document.createElement("audio");
+        el.src = this.keepAliveUrl;
+        el.loop = true;
+        el.preload = "auto";
+        el.playsInline = true;
+        el.muted = false;
+        el.volume = 0.05;
+        el.setAttribute("playsinline", "");
+        el.setAttribute("aria-hidden", "true");
+        el.dataset.keepAlive = "ios";
+        this.audioContainer.appendChild(el);
+        this.keepAliveEl = el;
+      }
+      if (this.keepAliveEl.paused) {
+        const p = this.keepAliveEl.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      }
+    } catch (_) {
+      // ignore autoplay quirks until next user gesture
+    }
   }
 
   stopKeepAlive() {
-    // Intentionally no-op.
+    if (this.keepAliveEl) {
+      try {
+        this.keepAliveEl.pause();
+        this.keepAliveEl.removeAttribute("src");
+        this.keepAliveEl.load?.();
+        this.keepAliveEl.remove?.();
+      } catch (_) {}
+      this.keepAliveEl = null;
+    }
+    if (this.keepAliveUrl) {
+      try {
+        if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+          URL.revokeObjectURL(this.keepAliveUrl);
+        }
+      } catch (_) {}
+      this.keepAliveUrl = "";
+    }
   }
 
   // --- AUDIO CONTEXT ---
@@ -379,6 +470,9 @@ export class WebRtcVoiceEngine {
     if (!this.audioCtx || this.audioCtx.state === "suspended" || this.audioCtx.state === "interrupted") {
       return true;
     }
+    if (this.isIosDevice && this.keepAliveEl && this.keepAliveEl.paused) {
+      return true;
+    }
     for (const el of this.remoteAudioElements.values()) {
       if (el.srcObject && (el.paused || el.ended || el.readyState === 0)) {
         return true;
@@ -389,6 +483,7 @@ export class WebRtcVoiceEngine {
 
   unlockAudio() {
     this.setIosAudioSessionType("play-and-record");
+    this.ensureKeepAlivePlaying();
     this.ensureAudioContext();
     return this.refreshRemotePlayback(false);
   }
@@ -439,6 +534,10 @@ export class WebRtcVoiceEngine {
     this.signalsSent = 0;
     this.signalsReceived = 0;
     this.setIosAudioSessionType("play-and-record");
+    if (this.isIosDevice) {
+      this.setupMediaSession();
+      this.ensureKeepAlivePlaying();
+    }
     if (requestMic) {
       await this.tryAcquireMic({ deviceId: this.selectedInputId || "" });
     }
@@ -447,6 +546,15 @@ export class WebRtcVoiceEngine {
     this.setMuted(!this.hasMicPermission);
 
     const initialDevices = await this.listAudioDevices();
+    // Clean up any built-in mic ID persisted by an older build so Bluetooth auto-switch stays active
+    if (
+      !this.isIosDevice &&
+      this.selectedInputId &&
+      initialDevices.inputs.some((d) => d.deviceId === this.selectedInputId && d.isBuiltin)
+    ) {
+      this.selectedInputId = "";
+      saveDevicePrefs("", this.selectedOutputId);
+    }
     this.knownHeadsetInputIds = new Set(
       initialDevices.inputs.filter((d) => d.isHeadset).map((d) => d.deviceId)
     );
@@ -792,15 +900,22 @@ export class WebRtcVoiceEngine {
         this.onNotice?.("Наушники отключены — звук переведён на устройство по умолчанию");
       }
 
-      // Auto-connect newly plugged Bluetooth/USB headset microphone when user is on default
+      // Auto-connect newly plugged Bluetooth/USB headset microphone whenever user is on default/built-in mic
       const currentHeadsets = info.inputs.filter((d) => d.isHeadset);
       const newlyConnectedHeadset = currentHeadsets.find(
         (d) => d.deviceId && d.deviceId !== "default" && !this.knownHeadsetInputIds.has(d.deviceId)
       );
       this.knownHeadsetInputIds = new Set(currentHeadsets.map((d) => d.deviceId));
 
-      if (newlyConnectedHeadset && !this.selectedInputId && this.hasMicPermission) {
+      const usingBuiltinInput =
+        !this.selectedInputId ||
+        info.inputs.some((d) => d.deviceId === this.selectedInputId && d.isBuiltin);
+      if (newlyConnectedHeadset && usingBuiltinInput && this.hasMicPermission) {
         const wasMuted = this.isMuted;
+        this.selectedInputId = "";
+        if (!this.isIosDevice) {
+          saveDevicePrefs("", this.selectedOutputId);
+        }
         const ok = await this.tryAcquireMic({
           deviceId: newlyConnectedHeadset.deviceId,
           allowFallback: true,
@@ -1782,6 +1897,7 @@ export class WebRtcVoiceEngine {
     if (this.isIosDevice) {
       this.setIosAudioSessionType("play-and-record");
       this.setupMediaSession();
+      this.ensureKeepAlivePlaying();
       const vol = this.getParticipantVolume(remoteUid);
       if (vol > 0 && vol < 0.99) {
         this.ensureAudioContext();
@@ -2271,7 +2387,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v53 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v54 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

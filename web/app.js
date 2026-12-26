@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=53";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=53";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=54";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=54";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=53";
+} from "./friends.js?v=54";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -2770,12 +2770,15 @@ function buildSimpleOutputOptions(info) {
   const isIos = isIosDevice();
   const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "") || isIos;
 
-  const headsets = outputs.filter(
-    (d) => d.isHeadset && d.deviceId !== "default" && d.deviceId !== "communications"
-  );
+  const isRealHeadset = (d) =>
+    d.isHeadset &&
+    d.deviceId !== "default" &&
+    d.deviceId !== "communications" &&
+    !(BUILTIN_DEVICE_LABEL_RE.test(d.label || "") && !/bluetooth|airpods|earpods|beats|buds|usb|wireless|wired|блютуз|carplay/i.test(d.label || ""));
+  const headsets = outputs.filter(isRealHeadset);
   const builtins = outputs.filter(
     (d) =>
-      !d.isHeadset &&
+      !headsets.includes(d) &&
       (d.isBuiltin ||
         d.deviceId === "default" ||
         d.deviceId === "communications" ||
@@ -2843,12 +2846,15 @@ function buildSimpleInputOptions(info) {
   const isIos = isIosDevice();
   const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "") || isIos;
 
-  const headsets = inputs.filter(
-    (d) => d.isHeadset && d.deviceId !== "default" && d.deviceId !== "communications"
-  );
+  const isRealHeadset = (d) =>
+    d.isHeadset &&
+    d.deviceId !== "default" &&
+    d.deviceId !== "communications" &&
+    !(BUILTIN_DEVICE_LABEL_RE.test(d.label || "") && !/bluetooth|airpods|earpods|beats|buds|usb|wireless|wired|блютуз|carplay/i.test(d.label || ""));
+  const headsets = inputs.filter(isRealHeadset);
   const builtins = inputs.filter(
     (d) =>
-      !d.isHeadset &&
+      !headsets.includes(d) &&
       (d.isBuiltin ||
         d.deviceId === "default" ||
         d.deviceId === "communications" ||
