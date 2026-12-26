@@ -50,7 +50,7 @@ html, body {
   color: var(--text);
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
 }
 
 .backdrop {
@@ -511,8 +511,7 @@ input::placeholder { color: var(--text-dim); }
 }
 
 .tg-topbar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -520,13 +519,13 @@ input::placeholder { color: var(--text-dim); }
   gap: 10px;
   padding: 8px 10px 8px 12px;
   min-height: 58px;
-  background: #1A1A1A;
+  background: var(--bg);
   border-bottom: 1px solid #2A2A2A;
 }
 
 .tg-hub-header {
   flex-shrink: 0;
-  background: #1C1C1C;
+  background: var(--bg);
   border-bottom: 1px solid #2B2B2B;
   display: flex;
   flex-direction: column;
@@ -1359,7 +1358,7 @@ input::placeholder { color: var(--text-dim); }
   display: flex;
   align-items: center;
   justify-content: space-evenly;
-  padding: 10px 10px max(12px, env(safe-area-inset-bottom));
+  padding: 10px 10px max(16px, env(safe-area-inset-bottom));
   background: var(--panel);
   border-top: 1px solid var(--border);
 }
@@ -1450,10 +1449,14 @@ input::placeholder { color: var(--text-dim); }
 
 .modal-sheet {
   max-width: 600px;
-  border-radius: 20px 20px 0 0;
+  border-radius: 22px 22px 0 0;
+  border-left: none;
+  border-right: none;
   border-bottom: none;
-  padding: 10px 16px max(18px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-bright);
+  padding: 10px 16px max(20px, env(safe-area-inset-bottom));
   gap: 12px;
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.42);
 }
 
 .sheet-handle {
@@ -1741,6 +1744,28 @@ input::placeholder { color: var(--text-dim); }
   .room-panel { display: flex !important; }
   .participants-list { border-right: 1px solid var(--border); }
   .modal-sheet-wrap { align-items: center; padding: 16px; }
-  .modal-sheet { border-radius: 18px; border-bottom: 1px solid var(--border-bright); padding: 18px; }
+  .modal-sheet { border-radius: 18px; border: 1px solid var(--border-bright); padding: 18px; box-shadow: none; }
   .sheet-handle { display: none; }
+}
+
+/* iOS standalone PWA: opaque top strip prevents system scroll-edge blur from washing over header */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    .screen-tg::before,
+    .screen-room::before {
+      content: "";
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: max(12px, env(safe-area-inset-top));
+      background: var(--bg);
+      z-index: 45;
+      pointer-events: none;
+    }
+    .screen-tg,
+    .screen-room {
+      padding-top: max(12px, env(safe-area-inset-top));
+    }
+  }
 }

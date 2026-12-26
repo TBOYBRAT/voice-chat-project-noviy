@@ -3,18 +3,16 @@
 // - Background / screen-off survival (Media Session API + silent keep-alive audio + auto-recovery)
 // - Automatic recovery on visibilitychange / pageshow / online / devicechange
 // - Live headphone / Bluetooth / microphone device switching (setSinkId + hot replaceTrack)
-import { VoiceEffectsProcessor } from "./voice-effects.js?v=52";
+import { VoiceEffectsProcessor } from "./voice-effects.js?v=53";
 
 const DEVICE_PREFS_KEY = "voice_room_audio_devices_v1";
-const BUILTIN_MIC_RE = /\b(earpiece|speakerphone|built[- ]?in|internal)\b/i;
+const BUILTIN_MIC_RE =
+  /\b(earpiece|receiver|speakerphone|speaker|built[- ]?in|internal|iphone|ipad|ipod|default|communications)\b|приемник|приёмник|динамик|телефон|встроенн|по умолчанию/i;
 const HEADSET_LABEL_RE =
-  /\b(bluetooth|airpods|buds|earbud|earbuds|earphone|earphones|headphones|headphone|wireless|usb|hands[- ]?free)\b|наушник|блютуз/i;
+  /\b(bluetooth|airpods|earpods|beats|buds|earbud|earbuds|earphone|earphones|headphones|headphone|headset|wireless|usb|wired|hands[- ]?free|carplay)\b|наушник|блютуз|гарнитур/i;
 
 function isHeadsetLabel(label) {
   if (!label) return false;
-  if (BUILTIN_MIC_RE.test(label) && !/\b(bluetooth|airpods|buds|usb|wireless)\b/i.test(label)) {
-    return false;
-  }
   return HEADSET_LABEL_RE.test(label);
 }
 
@@ -725,13 +723,21 @@ export class WebRtcVoiceEngine {
           isBuiltin,
         };
       });
-      const outputs = rawOutputs.map((d, idx) => ({
-        deviceId: d.deviceId,
-        label:
-          d.label ||
-          (d.deviceId === "default" ? "Динамик / наушники по умолчанию" : `Выход звука ${idx + 1}`),
-        isHeadset: isHeadsetLabel(d.label || ""),
-      }));
+      const outputs = rawOutputs.map((d, idx) => {
+        const rawLabel = d.label || "";
+        const isHeadset = isHeadsetLabel(rawLabel);
+        const isBuiltin =
+          !isHeadset &&
+          (d.deviceId === "default" || d.deviceId === "communications" || BUILTIN_MIC_RE.test(rawLabel));
+        return {
+          deviceId: d.deviceId,
+          label:
+            rawLabel ||
+            (d.deviceId === "default" ? "Динамик / наушники по умолчанию" : `Выход звука ${idx + 1}`),
+          isHeadset,
+          isBuiltin,
+        };
+      });
 
       const hasHeadsetConnected =
         inputs.some((d) => d.isHeadset) || outputs.some((d) => d.isHeadset);
@@ -780,7 +786,9 @@ export class WebRtcVoiceEngine {
       ) {
         this.selectedOutputId = "";
         outputResetToDefault = true;
-        saveDevicePrefs(this.selectedInputId, this.selectedOutputId);
+        if (!this.isIosDevice) {
+          saveDevicePrefs(this.selectedInputId, this.selectedOutputId);
+        }
         this.onNotice?.("Наушники отключены — звук переведён на устройство по умолчанию");
       }
 
@@ -811,7 +819,9 @@ export class WebRtcVoiceEngine {
 
       if (selectedInputMissing) {
         this.selectedInputId = "";
-        saveDevicePrefs(this.selectedInputId, this.selectedOutputId);
+        if (!this.isIosDevice) {
+          saveDevicePrefs(this.selectedInputId, this.selectedOutputId);
+        }
         if (this.hasMicPermission) {
           const wasMuted = this.isMuted;
           const ok = await this.tryAcquireMic({ deviceId: "", allowFallback: true });
@@ -877,7 +887,9 @@ export class WebRtcVoiceEngine {
 
   async setOutputDevice(deviceId) {
     this.selectedOutputId = deviceId || "";
-    saveDevicePrefs(this.selectedInputId, this.selectedOutputId);
+    if (!this.isIosDevice) {
+      saveDevicePrefs(this.selectedInputId, this.selectedOutputId);
+    }
     if (!this.isOutputSelectionSupported) {
       this.notifyDevicesChanged();
       return false;
@@ -2259,7 +2271,7 @@ export class WebRtcVoiceEngine {
       const aFlag = this.getAudioOutputFlag(firstUid);
       audioDiag = ` · tx:${tx} rx:${rx} a:${aFlag}`;
     }
-    const base = `v52 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
+    const base = `v53 · ${micState} · ${ctxState} · t:${this.isTurnConfigured ? "1" : "0"} · r:${routeTag} · s:${this.signalsSent}/${this.signalsReceived}${iceDiag}${audioDiag}`;
     const errPart = this.lastError ? ` · e:${this.lastError}` : "";
     return `${base}${errPart}`;
   }

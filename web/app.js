@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=52";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=52";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=53";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=53";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=52";
+} from "./friends.js?v=53";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -2688,24 +2688,17 @@ function renderAudioDevicesUI() {
 
   if (info.outputSelectionSupported && info.outputs.length > 0) {
     outSection.classList.remove("hidden");
-    const hasDefaultOut = info.outputs.some((d) => d.deviceId === "default");
-    const outItems = hasDefaultOut
-      ? info.outputs
-      : [{ deviceId: "", label: "По умолчанию", isHeadset: false }, ...info.outputs];
+    const outItems = buildSimpleOutputOptions(info);
 
     for (const dev of outItems) {
-      const selected =
-        dev.deviceId === info.selectedOutputId ||
-        (!info.selectedOutputId && (dev.deviceId === "" || dev.deviceId === "default"));
       outList.appendChild(
         createDeviceCard({
           label: dev.label,
-          isSelected: selected,
+          isSelected: dev.isSelected,
           isHeadset: dev.isHeadset,
           isOutput: true,
           onSelect: async () => {
-            const targetId = dev.deviceId === "default" ? "" : dev.deviceId;
-            const ok = await state.voiceEngine?.setOutputDevice(targetId);
+            const ok = await state.voiceEngine?.setOutputDevice(dev.targetId);
             showToast(ok ? `Звук: ${dev.label}` : "Не удалось переключить вывод");
             renderAudioDevicesUI();
           },
@@ -2757,20 +2750,98 @@ function renderAudioDevicesUI() {
   }
 }
 
+const BUILTIN_DEVICE_LABEL_RE =
+  /\b(earpiece|receiver|speakerphone|speaker|built[- ]?in|internal|iphone|ipad|ipod|default|communications)\b|приемник|приёмник|динамик|телефон|встроенн|по умолчанию/i;
+
 function formatHeadsetLabel(rawLabel) {
   const label = String(rawLabel || "").trim();
+  if (/airpods|earpods|beats/i.test(label)) return label;
   if (/^bluetooth(\s+headset|\s+mic|\s+audio)?$/i.test(label) || /блютуз/i.test(label)) {
     return "Bluetooth-гарнитура";
   }
   if (/\bbluetooth\b/i.test(label)) return "Bluetooth-гарнитура";
   if (/\b(usb|wired)\b/i.test(label)) return "USB-гарнитура";
-  return label || "Гарнитура";
+  return label || "Bluetooth-гарнитура";
+}
+
+function buildSimpleOutputOptions(info) {
+  const outputs = Array.isArray(info.outputs) ? info.outputs : [];
+  const selectedId = info.selectedOutputId || "";
+  const isIos = isIosDevice();
+  const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "") || isIos;
+
+  const headsets = outputs.filter(
+    (d) => d.isHeadset && d.deviceId !== "default" && d.deviceId !== "communications"
+  );
+  const builtins = outputs.filter(
+    (d) =>
+      !d.isHeadset &&
+      (d.isBuiltin ||
+        d.deviceId === "default" ||
+        d.deviceId === "communications" ||
+        BUILTIN_DEVICE_LABEL_RE.test(d.label || ""))
+  );
+  const others = outputs.filter(
+    (d) =>
+      !headsets.includes(d) &&
+      !builtins.includes(d) &&
+      d.deviceId !== "default" &&
+      d.deviceId !== "communications"
+  );
+
+  // Prefer the actual loudspeaker (not earpiece/receiver or default alias) when available
+  const concreteLoudspeaker = builtins.find(
+    (d) =>
+      d.deviceId &&
+      d.deviceId !== "default" &&
+      d.deviceId !== "communications" &&
+      /(speaker|динамик)/i.test(d.label || "") &&
+      !/(приемник|приёмник|receiver|earpiece|по умолчанию|default)/i.test(d.label || "")
+  );
+
+  const headsetSelected = headsets.some((d) => d.deviceId === selectedId);
+  const otherSelected = others.some((d) => d.deviceId === selectedId);
+
+  const options = [
+    {
+      targetId: concreteLoudspeaker ? concreteLoudspeaker.deviceId : "",
+      label: isIos ? "Динамик iPhone" : isMobile ? "Динамик телефона" : "Динамик по умолчанию",
+      isHeadset: false,
+      isSelected: !headsetSelected && !otherSelected,
+    },
+  ];
+
+  const seenLabels = new Set();
+  for (const h of headsets) {
+    const label = formatHeadsetLabel(h.label);
+    const dedupeKey = `${label}:${headsets.length > 1 ? h.deviceId : "single"}`;
+    if (seenLabels.has(dedupeKey)) continue;
+    seenLabels.add(dedupeKey);
+    options.push({
+      targetId: h.deviceId,
+      label,
+      isHeadset: true,
+      isSelected: h.deviceId === selectedId,
+    });
+  }
+
+  for (const o of others) {
+    options.push({
+      targetId: o.deviceId,
+      label: o.label || "Внешний динамик",
+      isHeadset: true,
+      isSelected: o.deviceId === selectedId,
+    });
+  }
+
+  return options;
 }
 
 function buildSimpleInputOptions(info) {
   const inputs = Array.isArray(info.inputs) ? info.inputs : [];
   const activeId = info.activeInputId || info.selectedInputId || "";
-  const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "");
+  const isIos = isIosDevice();
+  const isMobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "") || isIos;
 
   const headsets = inputs.filter(
     (d) => d.isHeadset && d.deviceId !== "default" && d.deviceId !== "communications"
@@ -2781,7 +2852,7 @@ function buildSimpleInputOptions(info) {
       (d.isBuiltin ||
         d.deviceId === "default" ||
         d.deviceId === "communications" ||
-        /\b(earpiece|speakerphone|built[- ]?in|internal)\b/i.test(d.label || ""))
+        BUILTIN_DEVICE_LABEL_RE.test(d.label || ""))
   );
   const others = inputs.filter(
     (d) =>
@@ -2791,7 +2862,7 @@ function buildSimpleInputOptions(info) {
       d.deviceId !== "communications"
   );
 
-  const concreteSpeaker = builtins.find((d) => /speakerphone|built[- ]?in|internal/i.test(d.label || ""));
+  const concreteSpeaker = builtins.find((d) => /speakerphone|built[- ]?in|internal|iphone|ipad/i.test(d.label || ""));
   const concreteEarpiece = builtins.find(
     (d) => d.deviceId !== "default" && d.deviceId !== "communications"
   );
@@ -2809,7 +2880,7 @@ function buildSimpleInputOptions(info) {
   const options = [
     {
       targetId: phoneTargetId,
-      label: isMobile ? "Микрофон телефона" : "Встроенный микрофон",
+      label: isIos ? "Микрофон iPhone" : isMobile ? "Микрофон телефона" : "Встроенный микрофон",
       isHeadset: false,
       isSelected:
         !headsetSelected &&
