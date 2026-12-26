@@ -32,8 +32,8 @@ import {
   deleteField,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-import { WebRtcVoiceEngine } from "./webrtc.js?v=49";
-import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=49";
+import { WebRtcVoiceEngine } from "./webrtc.js?v=50";
+import { VOICE_EFFECTS, getVoiceEffectMeta } from "./voice-effects.js?v=50";
 import {
   sanitizeDisplayName,
   formatFullHandle,
@@ -52,7 +52,7 @@ import {
   markMyPresenceOffline,
   markMyPresenceOfflineKeepalive,
   clearOfflinePresenceLock,
-} from "./friends.js?v=49";
+} from "./friends.js?v=50";
 
 const MAX_ROOM_PARTICIPANTS = 10;
 const STALE_PARTICIPANT_THRESHOLD_MS = 90_000;
@@ -827,6 +827,7 @@ function stopHomeSocialListeners() {
   state.friendProfileUnsubs.clear();
   state.friends = [];
   state.friendProfiles.clear();
+  state.friendPresenceMeta.clear();
   state.friendRequests = [];
   state.invites = [];
   clearInterval(state.homePresenceTimer);
@@ -1391,8 +1392,14 @@ function renderRoomsTab() {
     joinBtn.className = rm.invited ? "btn btn-primary btn-xs" : "btn btn-mint btn-sm";
     joinBtn.textContent = rm.invited ? "Принять" : "Войти";
     joinBtn.addEventListener("click", async () => {
+      if (state.isBusy) return;
+      joinBtn.disabled = true;
       if (rm.inviteId) deleteRoomInvite(state.db, state.user.uid, rm.inviteId);
-      await joinRoomByCode(rm.roomCode, rm.hostName);
+      try {
+        await joinRoomByCode(rm.roomCode, rm.hostName);
+      } finally {
+        if (!state.roomCode) joinBtn.disabled = false;
+      }
     });
     actions.appendChild(joinBtn);
     if (rm.invited && rm.inviteId) {
@@ -2574,6 +2581,7 @@ function updateAudioSettingsButtonUI() {
   const hasHeadset = Boolean(state.audioDevices?.hasHeadsetConnected);
   btn.classList.toggle("active", hasHeadset && !reconnecting);
   btn.classList.toggle("warn", reconnecting);
+  dot.classList.toggle("warn", reconnecting);
   dot.classList.toggle("hidden", !hasHeadset && !reconnecting);
 }
 
@@ -3192,6 +3200,11 @@ function finalizeCallHistoryIfActive() {
 }
 
 function showClosedModal(reason) {
+  clearInterval(state.heartbeatTimer);
+  state.heartbeatTimer = null;
+  if (state.user?.uid && document.visibilityState === "visible") {
+    updateMyPresence(state.db, state.user.uid, "");
+  }
   finalizeCallHistoryIfActive();
   $("modal-closed-body").textContent = reason;
   $("modal-closed").classList.remove("hidden");
@@ -3296,6 +3309,10 @@ async function leaveRoomCleanly() {
       const snap = await tx.get(roomRef);
       if (!snap.exists()) return;
       const members = Array.isArray(snap.data().memberUids) ? snap.data().memberUids : [];
+      if (!members.includes(uid)) {
+        tx.delete(partRef);
+        return;
+      }
       const updated = members.filter((u) => u !== uid);
       tx.update(roomRef, {
         memberUids: updated,
@@ -3402,7 +3419,7 @@ function wireEvents() {
   wireBackdropClose("modal-add-friend");
   $("add-friend-form").addEventListener("submit", handleFriendSearch);
   $("btn-copy-profile-link").addEventListener("click", () => {
-    copyText(getOptionalProfileLink(), "Необязательная ссылка скопирована");
+    copyText(getOptionalProfileLink(), "Ссылка скопирована");
   });
 
   // Edit Profile Modal

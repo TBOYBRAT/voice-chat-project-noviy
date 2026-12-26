@@ -445,6 +445,7 @@ export class VoiceEffectsProcessor {
       }
 
       default:
+        this.disposeGraph();
         return null;
     }
 
